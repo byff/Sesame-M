@@ -19,6 +19,7 @@ import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class FileUtil {
@@ -850,6 +851,13 @@ public class FileUtil {
         return ensureFileExists(errorLogFile);
     }
     
+    /**
+     * 日志文件名里的日期：形如 {@code runtime.2026-12-09.log}，日期夹在中间。
+     * <p>历史日志的保留判断要靠它抠出日期；不能按 {@code indexOf('.')} 截前缀，
+     * 那会截到 "runtime"，解析必然失败 → 所有非当天日志都会被误删。
+     */
+    private static final Pattern LOG_DATE_PATTERN = Pattern.compile("(\\d{4}-\\d{2}-\\d{2})");
+
     public static void clearLog() {
         File[] files = LOG_DIRECTORY_FILE.listFiles();
         if (files == null) {
@@ -879,18 +887,23 @@ public class FileUtil {
                     continue;
                 }
             } else {
-                // 文件名里的日期早于保留窗口（keepDays 天前）才删；解析不出日期的旧文件一并删
-                int dot = name.indexOf('.');
-                if (dot > 0) {
+                /*
+                 * 文件名形如 runtime.2026-12-09.log，日期夹在中间，
+                 * 不能用 indexOf('.') 截前缀（那会截到 "runtime"，解析必失败 → 误删所有历史日志）。
+                 * 这里用正则把日期抠出来。
+                 */
+                Matcher matcher = LOG_DATE_PATTERN.matcher(name);
+                if (matcher.find()) {
                     try {
-                        Date fileDate = sdf.parse(name.substring(0, dot));
+                        Date fileDate = sdf.parse(matcher.group(1));
                         if (fileDate == null || fileDate.getTime() >= cutoffMillis) {
                             continue;
                         }
                     } catch (Throwable ignored) {
-                        // 日期解析失败按过期处理，删除
+                        // 日期格式异常按过期处理，删除
                     }
                 }
+                // 认不出日期的旧文件按过期处理，删除
             }
             try {
                 file.delete();

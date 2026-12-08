@@ -247,10 +247,16 @@ public final class NetworkUtil {
                     .build();
             // 回调只用来持有请求（系统在请求存续期间维持网络），不关心具体事件
             wakeCallback = new ConnectivityManager.NetworkCallback() {
+                /** 网络变化时 onAvailable 可能多次回调，只记首次，避免刷屏 */
+                private volatile boolean availableLogged = false;
+
                 @Override
                 public void onAvailable(Network network) {
                     // 网络已拉起：请求继续持有到 releaseWakeRequest，避免立刻又掉回省电
-                    Log.record("网络唤醒#系统已分配可用网络");
+                    if (!availableLogged) {
+                        availableLogged = true;
+                        Log.record("网络唤醒#系统已分配可用网络");
+                    }
                 }
 
                 @Override

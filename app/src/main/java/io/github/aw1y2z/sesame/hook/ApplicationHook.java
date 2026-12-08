@@ -732,6 +732,7 @@ public class ApplicationHook extends XposedModule {
                                         reLoginCount.set(0);
                                         // 网络恢复过来了：网络类重试计数清零，下次再断网从头计
                                         networkUnavailableRetryCount = 0;
+                                        networkReadyRetryCount = 0;
                                         // 探活重试时可能申请过 WiFi 锁：任务起跑后延时释放，覆盖整轮执行窗口
                                         releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
                                     } catch (InterruptedException | ExecutionException e) {
@@ -1424,22 +1425,26 @@ public class ApplicationHook extends XposedModule {
     private static void handleNetworkUnavailable() {
         try {
             acquireWifiLock();
-            /*
-             * 夜间深度睡眠下 requestNetwork 也未必拉得回网络：亮屏能直接打断深度休眠，
-             * 给重连一个机会。开关默认关闭（夜里亮屏扰人），开启后每次网络失败点亮 30 秒。
-             */
-            if (Boolean.TRUE.equals(AppConfig.INSTANCE.getWakeScreenOnNetworkFail())) {
-                NetworkUtil.wakeScreen(WAKEUP_NETWORK_WAIT_MS);
-            }
-            // 等网络就绪（最长 30 秒）；等不到也照常排下一跳，不因没网就断链
-            awaitNetworkBeforeExec(WAKEUP_NETWORK_WAIT_MS);
+            // 等网络就绪（最长 30 秒）；内部已含唤醒网络与亮屏，等不到也照常排下一跳
+            boolean networkReady = awaitNetworkBeforeExec(WAKEUP_NETWORK_WAIT_MS);
             releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
             /*
              * 网络请求要持有到本轮重试结束，不能在这里撤：
              * 刚拉起来的链路在 requestNetwork 撤掉后可能立刻掉回省电，
              * 3 分钟后重试时又得从头唤醒一次。
-             * 撤掉的时机放在探活成功之后（见 releaseNetworkWakeIfIdle）。
+             * 撤掉的时机放在探活成功之后（见 probeLoginState）。
              */
+            if (networkReady && networkReadyRetryCount < NETWORK_READY_MAX_RETRY) {
+                /*
+                 * 链路已经被拉通（亮屏/唤醒生效）：再干等 3 分钟毫无意义，
+                 * 短间隔重试即可。用独立计数且限次，避免探活一直失败时变成短间隔死循环。
+                 */
+                networkReadyRetryCount++;
+                Log.record("网络已拉通#" + (NETWORK_READY_RETRY_MILLIS / 1000L) + " 秒后重试（第 "
+                        + networkReadyRetryCount + " 次）");
+                execDelayedHandler(NETWORK_READY_RETRY_MILLIS);
+                return;
+            }
             if (networkUnavailableRetryCount < NETWORK_UNAVAILABLE_MAX_RETRY) {
                 networkUnavailableRetryCount++;
                 Log.record("网络不可用#" + (NETWORK_UNAVAILABLE_RETRY_MILLIS / 60_000L) + " 分钟后重试（第 "
@@ -1556,6 +1561,15 @@ public class ApplicationHook extends XposedModule {
              */
             NetworkUtil.wakeNetwork();
             /*
+             * 亮屏打断深度休眠：实测 requestNetwork 在深睡下拉不回网络（活动网络一直为无），
+             * 亮屏后约 1.6 秒系统就分配了可用网络 —— 这是夜间唯一真正有效的手段。
+             * 放在这里而不是只在网络不可用收尾处：首次探活超时也走本方法，
+             * 提前亮屏能省掉「白等 30 秒 + 再探 20 秒」那 50 秒。
+             */
+            if (Boolean.TRUE.equals(AppConfig.INSTANCE.getWakeScreenOnNetworkFail())) {
+                NetworkUtil.wakeScreen(timeoutMillis);
+            }
+            /*
              * 把「为什么判未就绪」一次打全：设备在 Doze 是整夜的常态（误报过一次，
              * 刷了一整晚「请加白名单」），真正要看的是白名单有没有生效、
              * 活动网络被系统摘掉没有、缺哪些能力。再加一次真实建连，
@@ -1642,6 +1656,20 @@ public class ApplicationHook extends XposedModule {
 
     /** 探活判网络不可用的连续重试计数；探活成功后清零 */
     private static volatile int networkUnavailableRetryCount = 0;
+
+    /**
+     * 网络已被拉通（亮屏/唤醒生效）后的重试间隔：15 秒。
+     * <p>链路已通就不必再按 3 分钟干等；实测亮屏后 1.6 秒就能拿到可用网络。
+     */
+    private static final long NETWORK_READY_RETRY_MILLIS = 15_000L;
+
+    /**
+     * 网络已拉通时的短间隔重试上限；用尽后退回网络不可用的常规重试，避免短间隔死循环。
+     */
+    private static final int NETWORK_READY_MAX_RETRY = 3;
+
+    /** 网络已拉通时的短间隔重试计数；探活成功后清零 */
+    private static volatile int networkReadyRetryCount = 0;
 
     /**
      * 深睡唤醒后等待网络就绪的最长时间（毫秒）。
