@@ -1250,6 +1250,12 @@ fun SettingsTab(activity: MiuixMainActivity) {
             AppConfig.save()
             keepWifiOnWake = it
         }
+        var wakeScreenOnNetworkFail by remember { mutableStateOf(AppConfig.INSTANCE.wakeScreenOnNetworkFail ?: false) }
+        BooleanSwitch("网络失败时点亮屏幕", wakeScreenOnNetworkFail, "夜间深度睡眠下亮屏可打断深度休眠，给网络重连一个机会") {
+            AppConfig.INSTANCE.wakeScreenOnNetworkFail = it
+            AppConfig.save()
+            wakeScreenOnNetworkFail = it
+        }
     }
     Spacer(Modifier.height(16.dp))
 

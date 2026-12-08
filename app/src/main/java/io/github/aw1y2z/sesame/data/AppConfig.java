@@ -58,6 +58,13 @@ public class AppConfig {
     /** 日志窗口显示条数上限：查看器初始读多少条、超出丢弃最早多少条，默认 500 */
     private Integer logMaxEntries = 500;
     private Boolean batteryPerm = true;
+    /**
+     * 夜间网络失败时是否点亮屏幕。
+     * <p>深度睡眠下系统会连应用的网络请求一起停掉，亮屏能把设备从深度睡眠里拽出来
+     * （澎湃 OS 的深度休眠会被亮屏打断），给网络重连一个机会。
+     * <p>默认关闭：夜里亮屏比较扰人，只在确实需要时开启。
+     */
+    private Boolean wakeScreenOnNetworkFail = false;
 
     /**
      * 定时唤醒执行时是否申请 WiFi 锁保持 WiFi 连接。
@@ -189,6 +196,9 @@ public class AppConfig {
 
     public Integer getLogMaxEntries() { return logMaxEntries; }
     public void setLogMaxEntries(Integer value) { logMaxEntries = value; }
+
+    public Boolean getWakeScreenOnNetworkFail() { return wakeScreenOnNetworkFail; }
+    public void setWakeScreenOnNetworkFail(Boolean value) { wakeScreenOnNetworkFail = value; }
 
     public Boolean getBatteryPerm() { return batteryPerm; }
     public void setBatteryPerm(Boolean value) { batteryPerm = value; }

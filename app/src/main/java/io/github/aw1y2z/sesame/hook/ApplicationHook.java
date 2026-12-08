@@ -1424,10 +1424,22 @@ public class ApplicationHook extends XposedModule {
     private static void handleNetworkUnavailable() {
         try {
             acquireWifiLock();
+            /*
+             * 夜间深度睡眠下 requestNetwork 也未必拉得回网络：亮屏能直接打断深度休眠，
+             * 给重连一个机会。开关默认关闭（夜里亮屏扰人），开启后每次网络失败点亮 30 秒。
+             */
+            if (Boolean.TRUE.equals(AppConfig.INSTANCE.getWakeScreenOnNetworkFail())) {
+                NetworkUtil.wakeScreen(WAKEUP_NETWORK_WAIT_MS);
+            }
             // 等网络就绪（最长 30 秒）；等不到也照常排下一跳，不因没网就断链
             awaitNetworkBeforeExec(WAKEUP_NETWORK_WAIT_MS);
             releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
-            NetworkUtil.releaseWakeRequest();
+            /*
+             * 网络请求要持有到本轮重试结束，不能在这里撤：
+             * 刚拉起来的链路在 requestNetwork 撤掉后可能立刻掉回省电，
+             * 3 分钟后重试时又得从头唤醒一次。
+             * 撤掉的时机放在探活成功之后（见 releaseNetworkWakeIfIdle）。
+             */
             if (networkUnavailableRetryCount < NETWORK_UNAVAILABLE_MAX_RETRY) {
                 networkUnavailableRetryCount++;
                 Log.record("网络不可用#" + (NETWORK_UNAVAILABLE_RETRY_MILLIS / 60_000L) + " 分钟后重试（第 "
@@ -1487,6 +1499,10 @@ public class ApplicationHook extends XposedModule {
         AntMemberRpcCall.CheckResult result = runCheckOnce(checkStartTimestamp);
         if (result == AntMemberRpcCall.CheckResult.OK
                 || result == AntMemberRpcCall.CheckResult.NETWORK_UNAVAILABLE) {
+            // 探活已有明确结论：网络请求不必再持有，撤掉避免长期占用系统资源
+            if (result == AntMemberRpcCall.CheckResult.OK) {
+                NetworkUtil.releaseWakeRequest();
+            }
             return result;
         }
         // 超时（null）与 NEEDS_LOGIN 都排除不了「只是网络暂时不通」，先确认网络再定性
@@ -1513,6 +1529,10 @@ public class ApplicationHook extends XposedModule {
             return AntMemberRpcCall.CheckResult.NEEDS_LOGIN;
         }
         Log.record("探活重试结果#" + retry);
+        if (retry == AntMemberRpcCall.CheckResult.OK) {
+            // 链路已通：撤掉主动请求，别一直占着系统资源
+            NetworkUtil.releaseWakeRequest();
+        }
         return retry;
     }
 
@@ -1530,11 +1550,21 @@ public class ApplicationHook extends XposedModule {
             if (NetworkUtil.isNetworkReady()) {
                 return true;
             }
-            // 判未就绪时先把无线电叫起来：夜间深睡 WiFi/移动数据都被省电策略关掉，
-            // 干等 30 秒等不回来，必须主动让系统去建立连接
+            /*
+             * 判未就绪时先把无线电叫起来：夜间深睡 WiFi/移动数据都被省电策略关掉，
+             * 干等 30 秒等不回来，必须主动让系统去建立连接。
+             */
             NetworkUtil.wakeNetwork();
-            if (NetworkUtil.isDeviceIdle()) {
-                Log.record("设备处于深度休眠(Doze)#系统会暂停应用网络访问，请把支付宝加入电池优化白名单");
+            /*
+             * 把「为什么判未就绪」一次打全：设备在 Doze 是整夜的常态（误报过一次，
+             * 刷了一整晚「请加白名单」），真正要看的是白名单有没有生效、
+             * 活动网络被系统摘掉没有、缺哪些能力。再加一次真实建连，
+             * 直接回答「到底是不通，还是只是慢」。
+             */
+            Log.record("网络诊断#" + NetworkUtil.describeNetworkState()
+                    + " " + NetworkUtil.pingGateway());
+            if (NetworkUtil.isDeviceIdle() && !NetworkUtil.isIgnoringBatteryOptimizations()) {
+                Log.record("设备处于深度休眠(Doze)且支付宝未被豁免#系统会暂停应用网络访问，请把支付宝加入电池优化白名单");
             }
             long start = System.currentTimeMillis();
             Log.record("等待网络就绪#深睡后 WiFi 可能仍在重连");
@@ -1543,7 +1573,8 @@ public class ApplicationHook extends XposedModule {
             if (ready) {
                 Log.record("网络已就绪#等待" + cost + "ms");
             } else {
-                Log.record("网络等待超时#" + cost + "ms，仍继续执行");
+                Log.record("网络等待超时#" + cost + "ms，仍继续执行；再测一次建连："
+                        + NetworkUtil.pingGateway());
             }
             return ready;
         } catch (Throwable t) {
@@ -1624,8 +1655,13 @@ public class ApplicationHook extends XposedModule {
      */
     private static final long WAKEUP_WIFI_LOCK_HOLD_MS = 10 * 60_000L;
 
-    /** 单轮 check 的超时窗口：既是 FutureTask.get 的上限，也是失败后补齐到整轮网格的基准 */
-    private static final long CHECK_TIMEOUT_MS = 10_000;
+    /**
+     * 单轮 check 的超时窗口：既是 FutureTask.get 的上限，也是失败后补齐到整轮网格的基准。
+     * <p>20 秒而非 10 秒：夜间链路只是慢，响应常常在 10 秒超时后几十毫秒才到
+     * （日志里 00:19:02.073 超时、00:19:02.105 才收到网关响应）。
+     * 卡在 10 秒会让每一轮都白等 30 秒再探第二次。
+     */
+    private static final long CHECK_TIMEOUT_MS = 20_000;
 
     /** 重载/切号时等待旧任务线程真正退出的超时 */
     private static final long TASK_STOP_WAIT_MILLIS = 30_000L;
