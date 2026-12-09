@@ -196,6 +196,9 @@ public final class NetworkUtil {
      * [holdMillis]，到点自动释放（{@code acquire(timeout)} 自带兜底，不会泄漏）。
      * 需要宿主（支付宝）持有的 {@code WAKE_LOCK} 权限；失败只留痕不影响主流程。
      */
+    /** 上次亮屏时间戳：45 秒内不重复点（awaitNetworkBeforeExec 与网络不可用收尾都会调，防叠加唤醒锁） */
+    private static long lastWakeScreenAt = 0L;
+
     public static void wakeScreen(long holdMillis) {
         try {
             Context context = ApplicationHook.getContext();
@@ -203,6 +206,12 @@ public final class NetworkUtil {
                 Log.record("亮屏#context 为空，放弃");
                 return;
             }
+            long now = System.currentTimeMillis();
+            if (now - lastWakeScreenAt < 45_000L) {
+                Log.record("亮屏#" + (45_000L - (now - lastWakeScreenAt)) / 1000L + " 秒前刚点亮过，跳过");
+                return;
+            }
+            lastWakeScreenAt = now;
             PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
             if (pm == null) {
                 Log.record("亮屏#PowerManager 为空，放弃");

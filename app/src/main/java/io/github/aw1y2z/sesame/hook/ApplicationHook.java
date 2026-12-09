@@ -1425,6 +1425,16 @@ public class ApplicationHook extends XposedModule {
     private static void handleNetworkUnavailable() {
         try {
             acquireWifiLock();
+            /*
+             * 探活报了「网络不可用」就亮屏，不看系统判据：
+             * 系统可能认为网络「已就绪」（WiFi 已连、VALIDATED）但实际链路是死的
+             * （支付宝仍回 error 48/13）——这种「假就绪」进不了 awaitNetworkBeforeExec
+             * 的亮屏分支，夜间就永远不亮屏。亮屏打断深度休眠，链路常能随之重建。
+             * 45 秒内的重复调用由 wakeScreen 自己跳过，不会叠加唤醒锁。
+             */
+            if (Boolean.TRUE.equals(AppConfig.INSTANCE.getWakeScreenOnNetworkFail())) {
+                NetworkUtil.wakeScreen(WAKEUP_NETWORK_WAIT_MS);
+            }
             // 等网络就绪（最长 30 秒）；内部已含唤醒网络与亮屏，等不到也照常排下一跳
             boolean networkReady = awaitNetworkBeforeExec(WAKEUP_NETWORK_WAIT_MS);
             releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
