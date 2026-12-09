@@ -13,6 +13,8 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * GitHub 更新检测（同步自上游 Sesame-GR v2.0.3）。
@@ -30,6 +32,16 @@ public final class GitHubUpdateChecker {
 
     private static final String FALLBACK_RELEASES_URL =
             "https://github.com/byff/Sesame-M/releases/latest";
+
+    /**
+     * GitHub API 对 User-Agent 挑剔：缺失或异常 UA 直接 403。
+     * 必须显式设置，不能依赖 HttpURLConnection 的默认 UA。
+     */
+    private static final String HTTP_USER_AGENT = "SesameM-Updater";
+
+    /** 网页版兜底：从重定向后的最终 URL 里抠 tag，形如 /releases/tag/v2.1.0 */
+    private static final Pattern TAG_IN_URL_PATTERN =
+            Pattern.compile("/releases/tag/([^/?#]+)");
 
     /** 最新 Release 页面；检测成功后填充，供「最近更新」打开 */
     private static volatile String latestReleaseUrl;
@@ -56,35 +68,79 @@ public final class GitHubUpdateChecker {
     public static void checkUpdate(final Runnable onUpdated) {
         final String currentVersion = ViewAppInfo.getAppVersion();
         if (currentVersion == null || currentVersion.isEmpty()) {
+            Log.record("更新检测#当前版本为空，跳过");
             return;
         }
         new Thread(() -> {
             try {
-                String json = httpGet(RELEASES_API);
-                if (json == null) {
+                String tag = fetchLatestTag();
+                if (tag == null) {
+                    Log.record("更新检测#拉取最新版本失败（api.github.com 不可达或限流）");
                     return;
                 }
-                JSONObject release = new JSONObject(json);
-                String tag = release.optString("tag_name", "");
-                if (tag.isEmpty()) {
-                    return;
-                }
-                String latestVersion = tag.startsWith("v") || tag.startsWith("V")
-                        ? tag.substring(1) : tag;
-                String url = release.optString("html_url", "");
-                latestReleaseUrl = url.isEmpty() ? FALLBACK_RELEASES_URL : url;
-                latestApkUrl = findUniversalApkUrl(release.optJSONArray("assets"));
+                String latestVersion = stripV(tag);
+                latestReleaseUrl = "https://github.com/byff/Sesame-M/releases/tag/" + tag;
+                Log.record("更新检测#最新 " + latestVersion + " / 当前 " + currentVersion);
                 if (!isUpdateAvailable(currentVersion, latestVersion)) {
+                    Log.record("更新检测#已是最新版，无需提示");
                     return;
                 }
                 ViewAppInfo.setHasUpdate(true);
+                Log.record("更新检测#发现新版 " + latestVersion + "，已提示「有新版」");
                 if (onUpdated != null) {
                     onUpdated.run();
                 }
             } catch (Throwable t) {
-                Log.error("check update failed: " + t.getMessage());
+                Log.record("更新检测#异常: " + t.getMessage());
             }
         }, "check-update").start();
+    }
+
+    /**
+     * 拿最新 Release 的 tag：优先 api.github.com（顺带取通用版 APK 地址）；
+     * API 不可达（国内移动网络常见）或限流 403 时，退回 github.com 网页版
+     * （通常可达），从重定向后的页面里正则抠出 tag（拿不到资产，APK 地址留空）。
+     * <p>两次尝试都失败返回 null。
+     */
+    private static String fetchLatestTag() {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                JSONObject release = new JSONObject(httpGet(RELEASES_API));
+                String tag = release.optString("tag_name", "");
+                if (!tag.isEmpty()) {
+                    latestApkUrl = findUniversalApkUrl(release.optJSONArray("assets"));
+                    return tag;
+                }
+            } catch (Throwable ignored) {
+                // 403 限流或网络异常：稍等后重试一次，再失败走网页版兜底
+            }
+            try {
+                Thread.sleep(2000L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        // 兜底：网页版 releases/latest，HttpURLConnection 会自动跟随重定向到
+        // /releases/tag/<tag>，最终 URL 里就有 tag
+        try {
+            HttpURLConnection connection = (HttpURLConnection) new URL(
+                    FALLBACK_RELEASES_URL).openConnection();
+            connection.setRequestProperty("User-Agent", HTTP_USER_AGENT);
+            connection.setConnectTimeout(10_000);
+            connection.setReadTimeout(15_000);
+            connection.setInstanceFollowRedirects(true);
+            int code = connection.getResponseCode();
+            String finalUrl = connection.getURL() != null ? connection.getURL().toString() : "";
+            connection.disconnect();
+            Matcher matcher = TAG_IN_URL_PATTERN.matcher(finalUrl);
+            if (code == 200 && matcher.find()) {
+                return matcher.group(1);
+            }
+            Log.record("更新检测#网页版兜底失败 http=" + code + " url=" + finalUrl);
+        } catch (Throwable ignored) {
+            // 网页版也不可达：彻底失败，返回 null
+        }
+        return null;
     }
 
     /**
@@ -185,6 +241,7 @@ public final class GitHubUpdateChecker {
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) new URL(urlString).openConnection();
+            connection.setRequestProperty("User-Agent", HTTP_USER_AGENT);
             connection.setRequestProperty("Accept", "application/vnd.github+json");
             connection.setConnectTimeout(10_000);
             connection.setReadTimeout(15_000);
