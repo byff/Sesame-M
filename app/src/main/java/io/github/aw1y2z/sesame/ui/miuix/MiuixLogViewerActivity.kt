@@ -321,7 +321,9 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
 
     // 定时刷新:只读新增的字节并增量解析;有新条目才更新列表与滚动标记
     LaunchedEffect(logType) {
-        val file = logType.file
+        // 文件路径每次循环重新取:LogType.file 按当天日期算文件名,跨零点后会指向新文件;
+        // 只在循环外取一次的话,之后会一直轮询昨天的文件,今天的日志永远读不到
+        var file = logType.file
         // 首次读取:整份日志与轮次锚点都在 IO 线程解析,读完才置 loaded,
         // 中间的空列表显示「加载中」而不是「(空)」
         val (first, anchors) = withContext(Dispatchers.IO) {
@@ -335,14 +337,30 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
             if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                 continue
             }
+            val currentFile = logType.file
+            if (currentFile != file) {
+                // 跨天:整份重读新文件,轮次锚点也按新的一天重读
+                file = currentFile
+                val (today, todayAnchors) = withContext(Dispatchers.IO) {
+                    logReader.reload(file) to readRuntimeAnchors()
+                }
+                entries = today
+                runtimeAnchors = todayAnchors
+                revision++
+                continue
+            }
             val updated = withContext(Dispatchers.IO) { logReader.poll(file) }
             // 无新增时读取器返回原实例:据此跳过重组(否则每秒都要重建整份列表)
             if (updated !== entries) {
-                // 手动滑动/翻看历史期间冻结列表:按轮卡片高度随新增日志变化,reverseLayout 下
-                // 任何内容变化都会把当前视图顶跑;用户回到底部后下一轮刷新自动补上
-                if (listState.isScrollInProgress || listState.canScrollBackward) {
-                    continue
+                if (searchQuery.isBlank()) {
+                    // 手动滑动/翻看历史期间冻结列表:按轮卡片高度随新增日志变化,reverseLayout 下
+                    // 任何内容变化都会把当前视图顶跑;用户回到底部后下一轮刷新自动补上
+                    if (listState.isScrollInProgress || listState.canScrollBackward) {
+                        continue
+                    }
                 }
+                // 搜索期间不冻结数据(过滤后的列表几乎总不在最新处,冻结会让搜索结果停在打开那一刻),
+                // 也不自动跟随滚动——只更新内容,滚动位置由用户自己控制
                 entries = updated
                 revision++
             }
@@ -350,9 +368,12 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
     }
 
     // 有新日志时仅在「人就在最新处、且没有手动滑动」时跟随:
-    // 手动翻看历史期间绝不改动滚动位置,否则每秒新增的日志会把你反复顶跑
+    // 手动翻看历史期间绝不改动滚动位置,否则每秒新增的日志会把你反复顶跑;
+    // 搜索期间不跟随,免得每次刷新把你跳到过滤结果的顶部
     LaunchedEffect(revision) {
-        if (entries.isNotEmpty() && !listState.isScrollInProgress && !listState.canScrollBackward) {
+        if (entries.isNotEmpty() && searchQuery.isBlank() &&
+            !listState.isScrollInProgress && !listState.canScrollBackward
+        ) {
             listState.scrollToItem(0)
         }
     }
