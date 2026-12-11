@@ -1936,7 +1936,59 @@ public class ApplicationHook extends XposedModule {
     }
 
     public static String requestString(String method, String data, String relation, int tryCount, int retryInterval) {
-        return rpcBridge.requestString(method, data, relation, tryCount, retryInterval);
+        return requestStringWithRecovery(method, data, relation, tryCount, retryInterval, true);
+    }
+
+    /** 运行中途网络恢复互斥：一次断网只亮屏恢复一次 */
+    private static final Object NETWORK_RECOVERY_LOCK = new Object();
+    private static boolean networkRecoveryInProgress = false;
+
+    /**
+     * 运行中途网络恢复：断网被探测到时亮屏一次 + 等网络就绪，就绪后重试本次请求。
+     * <p>夜间长轮次里链路被深度休眠掐断时，原本只能整轮失败；现在把网络拉回来接着跑。
+     * 一次断网只恢复一次（{@link #networkRecoveryInProgress} 互斥），避免每个失败请求都亮屏。
+     */
+    private static String requestStringWithRecovery(String method, String data, String relation,
+                                                    int tryCount, int retryInterval,
+                                                    boolean allowRecovery) {
+        String response = rpcBridge.requestString(method, data, relation, tryCount, retryInterval);
+        if (allowRecovery && isNetworkUnavailableResponse(response)) {
+            synchronized (NETWORK_RECOVERY_LOCK) {
+                if (networkRecoveryInProgress) {
+                    return response;
+                }
+                networkRecoveryInProgress = true;
+                try {
+                    Log.record("运行中途网络不可达#亮屏并等待网络就绪");
+                    NetworkUtil.wakeScreen(WAKEUP_NETWORK_WAIT_MS);
+                    acquireWifiLock();
+                    boolean ready = awaitNetworkBeforeExec(WAKEUP_NETWORK_WAIT_MS);
+                    if (!ready) {
+                        Log.record("网络仍未就绪，放弃本次重试");
+                        return response;
+                    }
+                    Log.record("网络已恢复，重试请求：" + method);
+                    return rpcBridge.requestString(method, data, relation, tryCount, retryInterval);
+                } finally {
+                    networkRecoveryInProgress = false;
+                    releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
+                }
+            }
+        }
+        return response;
+    }
+
+    /** 响应里是否带「网络不可用」信号（与探活同一套判据） */
+    private static boolean isNetworkUnavailableResponse(String response) {
+        if (response == null || response.isEmpty()) {
+            return false;
+        }
+        try {
+            return io.github.aw1y2z.sesame.util.MessageUtil.isNetworkUnavailable(
+                    new org.json.JSONObject(response));
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     public static RpcEntity requestObject(RpcEntity rpcEntity) {
@@ -1960,7 +2012,31 @@ public class ApplicationHook extends XposedModule {
     }
 
     public static RpcEntity requestObject(String method, String data, String relation, int tryCount, int retryInterval) {
-        return rpcBridge.requestObject(method, data, relation, tryCount, retryInterval);
+        RpcEntity entity = rpcBridge.requestObject(method, data, relation, tryCount, retryInterval);
+        if (entity != null && isNetworkUnavailableResponse(entity.getResponseString())) {
+            synchronized (NETWORK_RECOVERY_LOCK) {
+                if (networkRecoveryInProgress) {
+                    return entity;
+                }
+                networkRecoveryInProgress = true;
+                try {
+                    Log.record("运行中途网络不可达#亮屏并等待网络就绪");
+                    NetworkUtil.wakeScreen(WAKEUP_NETWORK_WAIT_MS);
+                    acquireWifiLock();
+                    boolean ready = awaitNetworkBeforeExec(WAKEUP_NETWORK_WAIT_MS);
+                    if (!ready) {
+                        Log.record("网络仍未就绪，放弃本次重试");
+                        return entity;
+                    }
+                    Log.record("网络已恢复，重试请求：" + method);
+                    return rpcBridge.requestObject(method, data, relation, tryCount, retryInterval);
+                } finally {
+                    networkRecoveryInProgress = false;
+                    releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
+                }
+            }
+        }
+        return entity;
     }
 
     /**
