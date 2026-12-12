@@ -1759,7 +1759,11 @@ public class AntMember extends BaseAntMember {
             if (!jsonObject.has("data")) {
                 return;
             }
-            JSONArray taskModuleList = jsonObject.getJSONObject("data").getJSONArray("taskModuleList");
+            // data 存在但缺 taskModuleList(如网络错误包)时跳过整段,避免 JSONException 中断
+            JSONArray taskModuleList = jsonObject.getJSONObject("data").optJSONArray("taskModuleList");
+            if (taskModuleList == null || taskModuleList.length() == 0) {
+                return;
+            }
             for (int i = 0; i < taskModuleList.length(); i++) {
                 JSONObject moduleObj = taskModuleList.getJSONObject(i);
                 JSONArray taskList = moduleObj.getJSONArray("taskList");
@@ -2550,8 +2554,8 @@ public class AntMember extends BaseAntMember {
                 // 调用 trigger 方法
                 String triggerResponse = AntMemberRpcCall.trigger(taskId);
                 JSONObject triggerResult = new JSONObject(triggerResponse);
-                // 检查 success 字段
-                boolean success = triggerResult.getBoolean("success");
+                // 网络错误包可能缺 success 字段:optBoolean 兜底,false 即跳过
+                boolean success = triggerResult.optBoolean("success", false);
                 if (success) {
                     // 从 triggerResponse 中获取 prizeSendInfo 数组
                     JSONArray prizeSendInfo = triggerResult.getJSONArray("prizeSendInfo");
@@ -2576,8 +2580,8 @@ public class AntMember extends BaseAntMember {
             // 调用 AntMemberRpcCall.queryOrdinaryTask() 获取 JSON 数据
             String response = AntMemberRpcCall.queryOrdinaryTask();
             JSONObject jsonResponse = new JSONObject(response);
-            // 检查是否请求成功
-            if (jsonResponse.getBoolean("success")) {
+            // 检查是否请求成功(错误包缺 success 字段时按失败处理)
+            if (jsonResponse.optBoolean("success", false)) {
                 // 获取任务详细列表
                 JSONArray taskDetailList = jsonResponse.getJSONArray("taskDetailList");
                 // 遍历任务详细列表
@@ -2597,7 +2601,7 @@ public class AntMember extends BaseAntMember {
                         // 解析 sendtriggerResponse
                         JSONObject sendTriggerJson = new JSONObject(sendtriggerResponse);
                         // 判断任务是否成功
-                        if (sendTriggerJson.getBoolean("success")) {
+                        if (sendTriggerJson.optBoolean("success", false)) {
                             // 从 sendtriggerResponse 中获取 prizeSendInfo 数组
                             JSONArray prizeSendInfo = sendTriggerJson.getJSONArray("prizeSendInfo");
                             // 获取 prizeName

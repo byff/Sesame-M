@@ -824,6 +824,11 @@ public class AntSports extends ModelTask {
         }
         try {
             JSONObject jo = queryPath(goingPathId);
+            // 路线已下线(PATH_OFFLINE)时 queryPath 返回 null:直接视为需要新路线,
+            // 否则下一行解 "userPathStep" 会 NPE(错误日志里最高频的异常)
+            if (jo == null || !jo.has("userPathStep")) {
+                return true;
+            }
             jo = jo.getJSONObject("userPathStep");
             if (jo.optBoolean("dayLimit")) {
                 return true;

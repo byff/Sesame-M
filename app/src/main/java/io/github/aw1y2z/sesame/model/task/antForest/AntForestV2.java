@@ -420,7 +420,13 @@ public class AntForestV2 extends ModelTask {
                 do {
                     if (hasMore) {
                         hasMore = false;
-                        selfHomeObject = energy.querySelfHome();
+                        // 主页查询失败(网络错误包)时 querySelfHome 返回 null:终止分页,
+                        // 否则下一行解 null 会 NPE
+                        JSONObject freshHome = energy.querySelfHome();
+                        if (freshHome == null) {
+                            break;
+                        }
+                        selfHomeObject = freshHome;
                     }
                     if (collectWateringBubble.getValue()) {
                         JSONArray wateringBubbles = selfHomeObject.has("wateringBubbles") ? selfHomeObject.getJSONArray("wateringBubbles") : new JSONArray();

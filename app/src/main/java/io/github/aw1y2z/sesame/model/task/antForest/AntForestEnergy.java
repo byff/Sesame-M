@@ -240,6 +240,11 @@ final class AntForestEnergy {
             }
         } catch (Throwable t) {
             Log.printStackTrace(t);
+            // 网络错误包没有 now 字段:返回 null 让调用方跳过,
+            // 否则错误对象会被当主页继续解析,错误级联到下游
+            if (userHomeObject == null || !userHomeObject.has("now")) {
+                return null;
+            }
         }
         return userHomeObject;
     }
@@ -255,6 +260,10 @@ final class AntForestEnergy {
             // 对时偏差喂给 offsetTimeMath 即可，不写日志
         } catch (Throwable t) {
             Log.printStackTrace(t);
+            // 同 querySelfHome:缺 now 视为无效响应,返回 null
+            if (userHomeObject == null || !userHomeObject.has("now")) {
+                return null;
+            }
         }
         return userHomeObject;
     }
