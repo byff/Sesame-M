@@ -1416,7 +1416,17 @@ public final class AccountSwitchController {
                     ReloginState.markNeedsRelogin(target.getUid());
                     roundVisited.add(target.getUid());
                     persistRoundProgress();
-                    // 找配置顺序中目标之后的下一个可用账号
+                    if (roundEnd) {
+                        // 轮次收尾账号（常态保持账号）需要重新登录：
+                        // 不切回常态账号，保持当前账号（最后一个跑完的账号）收尾进等待
+                        Log.record("自动切号🔄️ 常态保持账号需重新登录，"
+                                + "保持当前账号 " + label(currentUid) + " 进入轮次等待");
+                        roundFinishedAt = System.currentTimeMillis();
+                        clearRoundVisited();
+                        enterRoundWait(false, roundIntervalMinutes);
+                        return;
+                    }
+                    // 轮转中（非收尾）遇到 1014：跳过该账号，找下一个可用账号
                     AccountSwitchConfig.Account next = findNextAccountAfter(
                             target, effective, hostMap, currentUid);
                     if (next == null) {
