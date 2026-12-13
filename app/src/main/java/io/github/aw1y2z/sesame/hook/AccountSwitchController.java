@@ -1297,13 +1297,16 @@ public final class AccountSwitchController {
              * 所以收尾时让它停着不跑任务不会漏掉任何任务。
              */
             boolean allVisited = visitedNow.containsAll(available);
-            boolean endIsCurrent = roundEndAccount != null
-                    && roundEndAccount.getUid().equals(currentUid);
-            boolean endIsTarget = roundEndAccount != null
-                    && roundEndAccount.getUid().equals(target.getUid());
-            boolean roundEnd = roundEndAccount != null
-                    && allVisited
-                    && (endIsCurrent || endIsTarget);
+            /*
+             * 一轮走完的判定只看 allVisited：当前账号或切号目标是否为常态保持账号
+             * 不影响「本轮是否走完」—— 常态账号排在列表中间时（[账号1,账号2,账号3(常态),账号4,账号5]），
+             * 最后一个账号跑完后 currentUid 和 target 都不是常态账号，
+             * 若仍要求 endIsCurrent || endIsTarget，roundEnd 永远为 false，
+             * 轮次不收尾、切回第一个账号再跑一轮，账号1/账号2 被重复执行，
+             * 常态账号若遇 1014 则每轮都跳过 → 无限循环。
+             * allVisited 为 true 时所有账号（含常态账号）本轮已访问过，直接收尾即可。
+             */
+            boolean roundEnd = roundEndAccount != null && allVisited;
 
             String loginId = resolveLoginId(target, hostMap);
             boolean sameAccount = target.getUid().equals(currentUid);
