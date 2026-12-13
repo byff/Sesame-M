@@ -20,6 +20,7 @@ import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.model.normal.base.BaseModel;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.NotificationUtil;
+import io.github.aw1y2z.sesame.util.ReloginState;
 import io.github.aw1y2z.sesame.util.StringUtil;
 import io.github.aw1y2z.sesame.util.TimeUtil;
 
@@ -1406,9 +1407,10 @@ public final class AccountSwitchController {
                         enterRoundWait(holdUsable, roundIntervalMinutes);
                         return;
                     }
-                    // 1014：跳过该账号，写 error 日志
+                    // 1014：跳过该账号，写 error 日志并落盘标记（首页红字提醒）
                     Log.error("自动切号🔄️ 账号 " + label(target.getUid())
                             + " 需要手动登录，本轮跳过");
+                    ReloginState.markNeedsRelogin(target.getUid());
                     roundVisited.add(target.getUid());
                     persistRoundProgress();
                     // 找配置顺序中目标之后的下一个可用账号
@@ -1424,6 +1426,8 @@ public final class AccountSwitchController {
                     target = next;
                     loginId = resolveLoginId(target, hostMap);
                 }
+                // 切号成功：凭证已恢复，清除「需要重新登录」标记（首页红字提醒随之消失）
+                ReloginState.clearRelogin(target.getUid());
                 if (!waitForAccount(target.getUid())) {
                     Log.record("自动切号🔄️ 等待账号切换超时");
                     return;
@@ -1554,9 +1558,10 @@ public final class AccountSwitchController {
                 if (!AlipayAccountSwitchBridge.isManualLoginRequired()) {
                     return;
                 }
-                // 1014：跳过该账号，写 error 日志
+                // 1014：跳过该账号，写 error 日志并落盘标记（首页红字提醒）
                 Log.error("自动切号🔄️ 账号 " + label(targetUid)
                         + " 需要手动登录，本轮跳过");
+                ReloginState.markNeedsRelogin(targetUid);
                 roundVisited.add(targetUid);
                 // 找配置顺序中目标之后的下一个可用账号
                 AccountSwitchConfig.Snapshot freshConfig = AccountSwitchConfig.readFresh();
@@ -1593,6 +1598,8 @@ public final class AccountSwitchController {
                 targetUid = next.getUid();
                 loginId = resolveLoginId(next, resumeHostMap);
             }
+            // 切号成功：凭证已恢复，清除「需要重新登录」标记（首页红字提醒随之消失）
+            ReloginState.clearRelogin(targetUid);
             if (!waitForAccount(targetUid)) {
                 Log.record("自动切号🔄️ 等待账号切换超时");
                 return;

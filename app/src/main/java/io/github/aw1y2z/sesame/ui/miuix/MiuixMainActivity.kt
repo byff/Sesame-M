@@ -124,6 +124,12 @@ class MiuixMainActivity : MiuixBaseActivity() {
     /** 统计版本号：load / 广播刷新后自增,首页 StatisticsTable 订阅它来触发重组 */
     var statisticsVersion by mutableStateOf(0)
 
+    /**
+     * 需要手动重新登录的账号简称列表（模块切号遇 1014 时落盘）。
+     * 只在回到前台时读一次文件：日常不轮询，模块遇到才写、首页才显示。
+     */
+    var reloginAccounts by mutableStateOf<List<String>>(emptyList())
+
     private val handler = Handler(Looper.getMainLooper())
     private var isClick = false
     // 标记是否已通过系统设置页请求过权限，用于 onResume 中检测用户是否已授权
@@ -274,6 +280,10 @@ class MiuixMainActivity : MiuixBaseActivity() {
         HostBridge.ensurePaired(this)
         probeRunType()
         checkPermissionAndRefresh()
+        // 需要重新登录的账号：只在回前台时读一次模块落盘的状态，日常不轮询
+        reloginAccounts = io.github.aw1y2z.sesame.util.ReloginState.read().keys
+            .map { UserIdMap.getAccountLabel(it) ?: it }
+            .sorted()
     }
 
     /** 激活状态探测独立于存储权限：先清空旧回调，避免 titleRunner 重复累积 */
@@ -517,6 +527,14 @@ fun HomeTab(activity: MiuixMainActivity) {
                     style = MiuixTheme.textStyles.body2,
                     color = Color(0xFF2E7D32)
                 )
+                // 轮转切号时模块遇到 1014（账号凭证失效）会落盘，回到首页红字提醒手动登录
+                if (activity.reloginAccounts.isNotEmpty()) {
+                    Text(
+                        text = "以下账号需要重新登录: ${activity.reloginAccounts.joinToString()}",
+                        style = MiuixTheme.textStyles.body2,
+                        color = Color(0xFFD32F2F)
+                    )
+                }
             }
             if (activated) {
                 Image(
