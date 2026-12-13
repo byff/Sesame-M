@@ -163,6 +163,9 @@ public final class AlipayAccountSwitchBridge {
         } catch (Throwable ignored) {
             // 当前账号读取失败不影响其它账号
         }
+        // 清理已不在列表里的账号序号，释放标签供新账号复用（删除账号2后再加新账号不再跳过账号2）
+        java.util.Set<String> activeUids = result.keySet();
+        io.github.aw1y2z.sesame.util.idMap.UserIdMap.pruneStaleAccountIndices(activeUids);
         return new ArrayList<>(result.values());
     }
 

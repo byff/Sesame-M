@@ -97,6 +97,30 @@ public class UserIdMap {
     }
 
     /**
+     * 清理已不在活跃列表中的账号序号，释放其标签供新账号复用。
+     * <p>调用时机：账号列表刷新后，传入当前支付宝实际登录的 uid 集合。
+     * 不在集合里的 uid 视为已删除，移除其序号——否则删除账号2后再加新账号，
+     * 新账号会拿到「账号6」而跳过「账号2」，列表显示出现空洞。
+     */
+    public static synchronized void pruneStaleAccountIndices(Set<String> activeUids) {
+        ensureAccountIndexLoaded();
+        boolean changed = false;
+        for (String uid : new ArrayList<>(accountIndexMap.keySet())) {
+            if (!activeUids.contains(uid)) {
+                accountIndexMap.remove(uid);
+                changed = true;
+            }
+        }
+        if (changed) {
+            try {
+                FileUtil.write2File(JsonUtil.toJsonString(accountIndexMap), FileUtil.getAccountIndexFile());
+            } catch (Exception e) {
+                Log.printStackTrace(e);
+            }
+        }
+    }
+
+    /**
      * 日志与界面统一使用的账号简称，如「账号2」；uid 为空或分配失败时返回 null。
      * <p>已分配过的走无锁快路径（一次 map 查询），适合每条日志调用。
      */

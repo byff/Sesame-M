@@ -83,6 +83,11 @@ public class NotificationUtil {
             titleText = "Sesame-M";
             contentText = "启动中";
             mNotifyManager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            // 支付宝进程启动早期系统服务可能未就绪，NotificationManager 为 null 时跳过通知，不崩溃
+            if (mNotifyManager == null) {
+                Log.record("通知: NotificationManager 未就绪，跳过通知创建");
+                return;
+            }
             Intent it = new Intent(Intent.ACTION_VIEW);
             it.setData(Uri.parse("alipays://platformapi/startapp?appId="));
             PendingIntent pi = PendingIntent.getActivity(context, 0, it,
