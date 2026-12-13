@@ -735,6 +735,56 @@ public final class AccountSwitchController {
         }
     }
 
+    /**
+     * 在配置顺序中找到 target 之后的下一个可用账号（跳过本轮已访问和已跳过的账号）。
+     * <p>遇 1014 跳过一个账号后调用：继续切换配置顺序中的下一个账号，
+     * 而不是卡死重试同一个目标。
+     *
+     * @param target    当前跳过的账号（可能为 null）
+     * @param effective 配置中的账号列表（按顺序）
+     * @param hostMap   支付宝本地登录账号映射
+     * @param currentUid 当前驻留账号 uid（跳过）
+     * @return 下一个可用账号；返回 null 表示没有更多账号可切
+     */
+    private static AccountSwitchConfig.Account findNextAccountAfter(
+            AccountSwitchConfig.Account target,
+            List<AccountSwitchConfig.Account> effective,
+            LinkedHashMap<String, AlipayAccountSwitchBridge.HostAccount> hostMap,
+            String currentUid) {
+        if (effective == null || effective.isEmpty()) {
+            return null;
+        }
+        int targetIndex = -1;
+        for (int i = 0; i < effective.size(); i++) {
+            AccountSwitchConfig.Account a = effective.get(i);
+            if (a != null && target != null && target.getUid().equals(a.getUid())) {
+                targetIndex = i;
+                break;
+            }
+        }
+        if (targetIndex < 0) {
+            return null;
+        }
+        for (int step = 1; step <= effective.size(); step++) {
+            int index = (targetIndex + step) % effective.size();
+            AccountSwitchConfig.Account candidate = effective.get(index);
+            if (candidate == null || StringUtil.isEmpty(candidate.getUid())) {
+                continue;
+            }
+            if (candidate.getUid().equals(currentUid)) {
+                continue;
+            }
+            if (roundVisited.contains(candidate.getUid())) {
+                continue;
+            }
+            if (StringUtil.isEmpty(resolveLoginId(candidate, hostMap))) {
+                continue;
+            }
+            return candidate;
+        }
+        return null;
+    }
+
     /** 一轮任务已下发，允许开始判断任务是否全部结束 */
     public static void onTasksStarted() {
         tasksStartedAt = System.currentTimeMillis();
@@ -1314,21 +1364,46 @@ public final class AccountSwitchController {
             persistRoundProgress();
 
             if (!sameAccount) {
-                if (!AlipayAccountSwitchBridge.switchTo(target.getUid(), loginId)) {
+                /*
+                 * 遇到需要手动登录的账号（1014）：跳过该账号，
+                 * 继续切换配置顺序中的下一个可用账号。
+                 * 不跳过的话会一直卡在前一个账号不断执行，目标账号永远不被访问。
+                 */
+                while (!AlipayAccountSwitchBridge.switchTo(target.getUid(), loginId)) {
                     logSwitchRejected();
-                    if (!roundEnd) {
+                    if (!AlipayAccountSwitchBridge.isManualLoginRequired()) {
+                        // 非 1014 失败：保持原有行为
+                        if (!roundEnd) {
+                            return;
+                        }
+                        /*
+                         * 轮次收尾账号切不过去（支付宝要求手动登录）：
+                         * 本轮照样收尾进等待，下一轮再试。
+                         * 不收尾的话 allVisited 一直为 true，下一次检查又卡在这同一次
+                         * 失败切换上，轮转永久中断。
+                         */
+                        roundFinishedAt = System.currentTimeMillis();
+                        clearRoundVisited();
+                        enterRoundWait(holdUsable, roundIntervalMinutes);
                         return;
                     }
-                    /*
-                     * 轮次收尾账号切不过去（支付宝要求手动登录）：
-                     * 本轮照样收尾进等待，下一轮再试。
-                     * 不收尾的话 allVisited 一直为 true，下一次检查又卡在这同一次
-                     * 失败切换上，轮转永久中断。
-                     */
-                    roundFinishedAt = System.currentTimeMillis();
-                    clearRoundVisited();
-                    enterRoundWait(holdUsable, roundIntervalMinutes);
-                    return;
+                    // 1014：跳过该账号，写 error 日志
+                    Log.error("自动切号🔄️ 账号 " + label(target.getUid())
+                            + " 需要手动登录，本轮跳过");
+                    roundVisited.add(target.getUid());
+                    persistRoundProgress();
+                    // 找配置顺序中目标之后的下一个可用账号
+                    AccountSwitchConfig.Account next = findNextAccountAfter(
+                            target, effective, hostMap, currentUid);
+                    if (next == null) {
+                        // 没有更多账号可切，本轮收尾
+                        roundFinishedAt = System.currentTimeMillis();
+                        clearRoundVisited();
+                        enterRoundWait(holdUsable, roundIntervalMinutes);
+                        return;
+                    }
+                    target = next;
+                    loginId = resolveLoginId(target, hostMap);
                 }
                 if (!waitForAccount(target.getUid())) {
                     Log.record("自动切号🔄️ 等待账号切换超时");
@@ -1451,9 +1526,53 @@ public final class AccountSwitchController {
                 Log.record("自动切号🔄️ 旧账号任务未在 " + (WAIT_TASK_STOPPED_MILLIS / 1000)
                         + " 秒内完全退出，仍继续切换");
             }
-            if (!AlipayAccountSwitchBridge.switchTo(targetUid, loginId)) {
+            /*
+             * 遇到需要手动登录的账号（1014）：跳过该账号，
+             * 继续切换配置顺序中的下一个可用账号。
+             */
+            while (!AlipayAccountSwitchBridge.switchTo(targetUid, loginId)) {
                 logSwitchRejected();
-                return;
+                if (!AlipayAccountSwitchBridge.isManualLoginRequired()) {
+                    return;
+                }
+                // 1014：跳过该账号，写 error 日志
+                Log.error("自动切号🔄️ 账号 " + label(targetUid)
+                        + " 需要手动登录，本轮跳过");
+                roundVisited.add(targetUid);
+                // 找配置顺序中目标之后的下一个可用账号
+                AccountSwitchConfig.Snapshot freshConfig = AccountSwitchConfig.readFresh();
+                LinkedHashMap<String, AlipayAccountSwitchBridge.HostAccount> resumeHostMap =
+                        new LinkedHashMap<>();
+                for (AlipayAccountSwitchBridge.HostAccount account :
+                        AlipayAccountSwitchBridge.accounts()) {
+                    if (account != null) {
+                        resumeHostMap.put(account.uid, account);
+                    }
+                }
+                List<AccountSwitchConfig.Account> ordered = freshConfig.getAccountSwitchAccounts();
+                AccountSwitchConfig.Account targetAccount = null;
+                for (AccountSwitchConfig.Account a : ordered) {
+                    if (a != null && targetUid.equals(a.getUid())) {
+                        targetAccount = a;
+                        break;
+                    }
+                }
+                AccountSwitchConfig.Account next = findNextAccountAfter(
+                        targetAccount, ordered, resumeHostMap, currentHost.currentUid());
+                if (next == null) {
+                    // 没有更多账号可切，本轮收尾
+                    long roundIntervalMinutes = freshConfig.getAccountSwitchRoundIntervalMinutes();
+                    if (roundIntervalMinutes <= 0) {
+                        roundIntervalMinutes = Math.max(
+                                BaseModel.getCheckInterval().getValue() / 60_000L, 1L);
+                    }
+                    roundFinishedAt = System.currentTimeMillis();
+                    clearRoundVisited();
+                    enterRoundWait(true, roundIntervalMinutes);
+                    return;
+                }
+                targetUid = next.getUid();
+                loginId = resolveLoginId(next, resumeHostMap);
             }
             if (!waitForAccount(targetUid)) {
                 Log.record("自动切号🔄️ 等待账号切换超时");
