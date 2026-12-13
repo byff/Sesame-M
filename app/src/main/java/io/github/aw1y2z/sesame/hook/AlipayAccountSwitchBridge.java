@@ -119,12 +119,18 @@ public final class AlipayAccountSwitchBridge {
         Object accountService = service("AccountService");
         Object raw = XHelpers.callMethod(accountService, "getLoginedAlipayUser");
         if (raw instanceof List) {
-            for (Object item : (List<?>) raw) {
+            int itemCount = ((List<?>) raw).size();
+            Log.record("AccountSwitchBridge 读取支付宝账号列表: 共 " + itemCount + " 条原始记录");
+            for (int idx = 0; idx < itemCount; idx++) {
+                Object item = ((List<?>) raw).get(idx);
                 if (item == null) {
+                    Log.record("AccountSwitchBridge 原始记录[" + idx + "]=null，跳过");
                     continue;
                 }
                 String uid = readString(item, "getUserId");
                 if (!isValidUid(uid)) {
+                    Log.record("AccountSwitchBridge 原始记录[" + idx + "] uid无效( uid="
+                            + (uid == null ? "null" : uid.length() + "字符:" + uid) + " )，跳过");
                     continue;
                 }
                 String loginId = readString(item, "getLogonId");
@@ -133,12 +139,17 @@ public final class AlipayAccountSwitchBridge {
                 HostAccount existing = result.get(uid);
                 if (existing == null) {
                     result.put(uid, account);
-                } else if (!StringUtil.isEmpty(account.loginId)
-                        && !account.loginId.equals(existing.loginId)) {
-                    // 同一 uid 存在多个登录记录时保留第一条可用记录
-                    Log.i(TAG, "账号存在多条登录记录，已保留首条: " + uid);
+                    Log.record("AccountSwitchBridge 原始记录[" + idx + "] 加入: uid=" + uid
+                            + " loginId=" + (loginId == null ? "null" : "有")
+                            + " displayName=" + (displayName == null ? "null" : "有"));
+                } else {
+                    Log.record("AccountSwitchBridge 原始记录[" + idx + "] uid=" + uid
+                            + " 重复，已存在首条");
                 }
             }
+        } else {
+            Log.record("AccountSwitchBridge getLoginedAlipayUser 返回非List: "
+                    + (raw == null ? "null" : raw.getClass().getName()));
         }
         // 当前账号兜底（部分版本 getLoginedAlipayUser 不含当前账号）
         try {

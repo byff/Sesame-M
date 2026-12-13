@@ -1207,6 +1207,25 @@ public final class AccountSwitchController {
 
             AccountSwitchConfig.Account target = null;
             int targetIndex = -1;
+            // 诊断：dump 每个账号的 loginId 解析结果，定位「跳过账号2」的原因
+            StringBuilder diag = new StringBuilder("自动切号🔄️ 账号诊断: ");
+            for (int i = 0; i < effective.size(); i++) {
+                AccountSwitchConfig.Account a = effective.get(i);
+                if (a == null || StringUtil.isEmpty(a.getUid())) {
+                    continue;
+                }
+                String lid = resolveLoginId(a, hostMap);
+                diag.append(label(a.getUid())).append("=")
+                        .append(lid != null ? "有loginId" : "无loginId");
+                if (a.getUid().equals(currentUid)) {
+                    diag.append("(当前)");
+                }
+                if (StringUtil.isEmpty(lid)) {
+                    diag.append("→跳过");
+                }
+                diag.append(" ");
+            }
+            Log.record(diag.toString());
             for (int step = 0; step < effective.size(); step++) {
                 int index = (start + step) % effective.size();
                 AccountSwitchConfig.Account candidate = effective.get(index);
