@@ -1441,10 +1441,9 @@ public final class AccountSwitchController {
                 }
                 // 切号成功：凭证已恢复，清除「需要重新登录」标记（首页红字提醒随之消失）
                 ReloginState.clearRelogin(target.getUid());
-                if (!waitForAccount(target.getUid())) {
-                    Log.record("自动切号🔄️ 等待账号切换超时");
-                    return;
-                }
+                // switchTo 返回 true 即信任切号已受理；uid 刷新可能慢于 20 秒，
+                // 不在此处超时恢复旧账号（否则切号被撤销、同一账号无限循环）。
+                // initialize 内部会校验 uid，不一致时自行返回 false。
             }
 
             if (manualPreempt) {
@@ -1613,10 +1612,7 @@ public final class AccountSwitchController {
             }
             // 切号成功：凭证已恢复，清除「需要重新登录」标记（首页红字提醒随之消失）
             ReloginState.clearRelogin(targetUid);
-            if (!waitForAccount(targetUid)) {
-                Log.record("自动切号🔄️ 等待账号切换超时");
-                return;
-            }
+            // 同 doSwitch：switchTo 返回 true 即信任，不超时恢复旧账号
             if (scheduledSwitchAt <= 0) {
                 paused = false;
             }
