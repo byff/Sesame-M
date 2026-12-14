@@ -168,6 +168,7 @@ public class AntOrchard extends ModelTask {
         try {
             userId = UserIdMap.getCurrentUid();
             resetSpreadStatIfAccountChanged(userId);
+            snapshotSpreadConfig();
             if (!checkOrchardOpen()) {
                 return;
             }
@@ -190,8 +191,8 @@ public class AntOrchard extends ModelTask {
                 AntOrchardGameStayTask.execute();
             }
 
-            // 执行施肥逻辑
-            if (orchardSpreadManure.getValue()) {
+            // 执行施肥逻辑（读 run() 开头快照的配置，避免中途别的账号加载配置把开关换掉）
+            if (spreadCfgEnabled) {
                 orchardSpreadManure();
             }
 
@@ -1359,7 +1360,7 @@ public class AntOrchard extends ModelTask {
                 boolean anySceneQualified = false;
                 // 遍历可用场景进行施肥
                 for (PlantScene scene : PlantScene.getEntries()) {
-                    if (enableSceneList.contains(scene.name()) && orchardSpreadManureSceneList.contains(scene.name()) && targetSpreadTimes() > 0) {
+                    if (enableSceneList.contains(scene.name()) && spreadCfgSceneList.contains(scene.name()) && targetSpreadTimes() > 0) {
                         anySceneQualified = true;
                         // 切换场景
                         if (!switchPlantScene(scene)) {
@@ -1380,15 +1381,14 @@ public class AntOrchard extends ModelTask {
 
                 // 场景没对上（服务端未下发该场景/配置里没勾）时静默跳过，留一行便于定位
                 if (!anySceneQualified) {
-                    Log.record("农场施肥⏭️场景未启用#可用" + enableSceneList + "#配置" + orchardSpreadManureSceneList);
+                    Log.record("农场施肥⏭️场景未启用#可用" + enableSceneList + "#配置" + spreadCfgSceneList);
                 }
 
                 // 查询施肥活动奖励
                 querySpreadManureActivity();
 
                 // 等待间隔时间
-                int interval = executeInterval.getValue() != null ? executeInterval.getValue() : 500;
-                TimeUtil.sleep(interval);
+                TimeUtil.sleep(spreadCfgInterval);
 
                 if (!hasSpread) {
                     break;
@@ -1409,6 +1409,31 @@ public class AntOrchard extends ModelTask {
      * 手动登录账号 = 进程重启，static 清零，所以手动登录后施肥正常。
      */
     private static String lastSpreadUid = "";
+
+    /**
+     * 施肥配置快照：ConfigV2.load 是同步反序列化进单例，跨账号加载会把共享的模块字段
+     * 整体替换成别的账号的值。账号1 模块运行中途账号3 加载配置后，施肥开关/次数上限
+     * 读到的是账号3 的值——施肥被静默跳过且无日志。run() 开头快照一次，施肥段只读快照。
+     */
+    private static boolean spreadCfgEnabled;
+    private static int spreadCfgCountLimit;
+    private static boolean spreadCfgUseBatch;
+    private static int spreadCfgInterval = 500;
+    private static final Set<String> spreadCfgSceneList = new LinkedHashSet<>();
+
+    private void snapshotSpreadConfig() {
+        spreadCfgEnabled = Boolean.TRUE.equals(orchardSpreadManure.getValue());
+        Integer countLimit = orchardSpreadManureCount.getValue();
+        spreadCfgCountLimit = countLimit == null ? 0 : countLimit;
+        spreadCfgUseBatch = Boolean.TRUE.equals(useBatchSpread.getValue());
+        Integer interval = executeInterval.getValue();
+        spreadCfgInterval = interval == null ? 500 : interval;
+        Set<String> scenes = orchardSpreadManureSceneList.getValue();
+        spreadCfgSceneList.clear();
+        if (scenes != null) {
+            spreadCfgSceneList.addAll(scenes);
+        }
+    }
 
     private static void resetSpreadStatIfAccountChanged(String uid) {
         if (uid.equals(lastSpreadUid)) {
@@ -1543,8 +1568,7 @@ public class AntOrchard extends ModelTask {
      * 未开启则全程单次推进。
      */
     private int targetSpreadTimes() {
-        Integer limit = orchardSpreadManureCount.getValue();
-        int times = limit == null ? 0 : Math.max(limit, 0);
+        int times = Math.max(spreadCfgCountLimit, 0);
         return Math.min(times, MAIN_SPREAD_BURST_LIMIT);
     }
 
@@ -1608,7 +1632,7 @@ public class AntOrchard extends ModelTask {
 
                     // 剩余次数为 5 的整数倍时才批量，余数先单次补足，总数精确且不会越过；
                     // 配到 200 时对齐目标取漏洞上限 204，计数序列 4,9,…,199,204 恰在 199 处 +5 突破
-                    boolean batch = Boolean.TRUE.equals(useBatchSpread.getValue())
+                    boolean batch = spreadCfgUseBatch
                             && shouldBatchSpread(limit, usedTimes);
                     // 一键5次时服务端一次要消耗 5 倍肥料，余额判据必须按批量算，否则会发出注定失败的请求
                     int needCost = batch ? wateringCost * BATCH_SPREAD_SIZE : wateringCost;
@@ -1647,7 +1671,7 @@ public class AntOrchard extends ModelTask {
                     spreadUsedTimes = currentProgress;
 
                     // 与主场景同一套对齐规则；余额宝同样适用 199+5 漏洞
-                    boolean batchY = Boolean.TRUE.equals(useBatchSpread.getValue())
+                    boolean batchY = spreadCfgUseBatch
                             && shouldBatchSpread(limit, currentProgress);
                     // 只有批量需要 5 倍余额，才额外查一次主账号；单次直接用 main 场景已缓存的余额
                     if (batchY) {
