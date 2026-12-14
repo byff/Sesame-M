@@ -761,6 +761,7 @@ public class AntOrchard extends ModelTask {
         try {
             JSONObject jo = new JSONObject(AntOrchardRpcCall.orchardIndex());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.record("农场施肥⏭️orchardIndex 接口失败#code=" + jo.optString("code") + "#memo=" + jo.optString("memo"));
                 return false;
             }
 
@@ -1592,6 +1593,7 @@ public class AntOrchard extends ModelTask {
                     // 主场景施肥检查
                     JSONObject mainAccount = new JSONObject(AntOrchardRpcCall.orchardSyncIndex());
                     if (!MessageUtil.checkResultCode(TAG, mainAccount)) {
+                        Log.record("农场施肥⏭️orchardSyncIndex 接口失败#code=" + mainAccount.optString("code") + "#memo=" + mainAccount.optString("memo"));
                         return false;
                     }
                     JSONObject accountInfo = mainAccount.getJSONObject("farmMainAccountInfo");
