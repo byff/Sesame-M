@@ -185,6 +185,10 @@ public class AntOrchard extends ModelTask {
                 orchardListTask();
             }
 
+            // 完成游戏时长任务: 极速模拟游玩悬浮球游戏领肥料（产肥料的任务先跑，施肥时用足）
+            if (receiveOrchardGameStay.getValue()) {
+                AntOrchardGameStayTask.execute();
+            }
 
             // 执行施肥逻辑
             if (orchardSpreadManure.getValue()) {
@@ -205,12 +209,6 @@ public class AntOrchard extends ModelTask {
             if (supportAgriDraw.getValue()) {
                 orchardSupportAgriDraw();
             }
-
-            // 完成游戏时长任务: 极速模拟游玩悬浮球游戏领肥料
-            if (receiveOrchardGameStay.getValue()) {
-                AntOrchardGameStayTask.execute();
-            }
-
         } catch (Throwable t) {
             Log.err(TAG, "start.run err:", t);
         } finally {
