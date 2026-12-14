@@ -167,6 +167,7 @@ public class AntOrchard extends ModelTask {
     public void run() {
         try {
             userId = UserIdMap.getCurrentUid();
+            resetSpreadStatIfAccountChanged(userId);
             if (!checkOrchardOpen()) {
                 return;
             }
@@ -1400,6 +1401,33 @@ public class AntOrchard extends ModelTask {
         } catch (Throwable t) {
             Log.err(TAG, "orchardSpreadManure err:", t);
         }
+    }
+
+    /**
+     * 切号后重置施肥统计：static 计数器是进程级的，账号1 施满 200 次后切到账号2，
+     * spreadUsedTimes 仍是 200，doSpreadManure 直接判「已达上限」不再施肥——
+     * 账号2 明明还有额度却一粒肥都不施，农场模块还会卡死在施肥循环里反复空转。
+     * 手动登录账号 = 进程重启，static 清零，所以手动登录后施肥正常。
+     */
+    private static String lastSpreadUid = "";
+
+    private static void resetSpreadStatIfAccountChanged(String uid) {
+        if (uid.equals(lastSpreadUid)) {
+            return;
+        }
+        if (!lastSpreadUid.isEmpty()) {
+            Log.record("农场施肥🔁切换账号，重置施肥统计");
+        }
+        lastSpreadUid = uid;
+        spreadStatDate = "";
+        fertilizerProgress = 0;
+        spreadUsedTimes = 0;
+        spreadUseBatchThisTime = false;
+        spreadLimitLoggedThisRun = false;
+        spreadShortageLoggedThisRun = false;
+        spreadHappyPoint = -1;
+        spreadWateringCost = -1;
+        enableSceneList.clear();
     }
 
     /**
