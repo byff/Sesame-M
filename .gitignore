@@ -47,6 +47,7 @@ captures/
 # 本地签名产物与密钥：绝不入库
 *.jks
 *.keystore
+signing/
 release-signed/
 
 # External native build folder generated in Android Studio 2.2 and later
