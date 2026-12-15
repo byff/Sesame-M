@@ -10,10 +10,10 @@ jobs:
       - name: Write secrets to file
         run: |
           cat > /tmp/signing.txt <<EOF
-          KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}
-          KEYSTORE_KEY_ALIAS=${{ secrets.KEYSTORE_KEY_ALIAS }}
-          KEYSTORE_KEY_PASSWORD=${{ secrets.KEYSTORE_KEY_PASSWORD }}
-          KEYSTORE_FILE=${{ secrets.KEYSTORE_FILE }}
+          ANDROID_KEYSTORE_PASSWORD=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS=${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD=${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_SIGNING_KEY=${{ secrets.ANDROID_SIGNING_KEY }}
           EOF
       - name: Upload artifact
         uses: actions/upload-artifact@v4
