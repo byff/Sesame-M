@@ -1433,12 +1433,6 @@ public class AntOrchard extends ModelTask {
         if (scenes != null) {
             spreadCfgSceneList.addAll(scenes);
         }
-        Log.record("农场施肥🔍快照 userId=" + userId
-                + " 开关=" + spreadCfgEnabled
-                + " 次数=" + spreadCfgCountLimit
-                + " 一键=" + spreadCfgUseBatch
-                + " 场景=" + spreadCfgSceneList
-                + " 间隔=" + spreadCfgInterval);
     }
 
     private static void resetSpreadStatIfAccountChanged(String uid) {

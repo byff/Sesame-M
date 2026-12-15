@@ -166,6 +166,9 @@ public final class AccountSwitchController {
     private static volatile boolean intervalWaitLogged;
     /** 上一次输出轮次等待状态的时间 */
     private static volatile long roundWaitLastLogAt;
+    /** 轮次切号连续网络失败次数：超过上限就放弃本次切换，转入轮次等待 */
+    private static volatile int resumeNetworkRetryCount = 0;
+
     private static volatile long lastAccountSync;
     private static volatile long lastSwitchEndAt;
     /**
@@ -1526,6 +1529,7 @@ public final class AccountSwitchController {
         Host currentHost = host;
         boolean completed = false;
         boolean stoppedTasks = false;
+        Throwable lastFailure = null;
         try {
             if (currentHost == null) {
                 return;
@@ -1629,6 +1633,7 @@ public final class AccountSwitchController {
                 Log.record("自动切号🔄️ 切换后加载账号失败");
             }
         } catch (Throwable t) {
+            lastFailure = t;
             Log.printStackTrace(TAG + "#轮次切号失败", t);
         } finally {
             if (manualPreempt) {
@@ -1636,6 +1641,9 @@ public final class AccountSwitchController {
                 roundFinishedAt = 0L;
                 clearPersistedRoundState();
                 manualPreempt = false;
+            }
+            if (completed) {
+                resumeNetworkRetryCount = 0;
             }
             if (!completed && host != null) {
                 if (scheduledSwitchAt > 0) {
@@ -1657,7 +1665,36 @@ public final class AccountSwitchController {
                      * pendingSwitchUid 在进入 resumeSwitch 前被清空了，
                      * 这里从账号配置里还原目标 —— 它就是这一轮要切过去的账号。
                      */
-                    long retryDelay = failedRetryMillis();
+                    /*
+                     * 网络不通（UnknownHostException 等）重试再快也没用：每分钟一次
+                     * 会把轮次等待刷成无限循环（夜间深睡眠下 DNS 解析失败就是典型场景）。
+                     * 网络类失败拉长到 3 分钟，且最多 5 次；超过就放弃本次轮次切号，
+                     * 进入轮次等待，等下一轮网络恢复再试。
+                     */
+                    boolean networkFailure = lastFailure != null
+                            && AlipayAccountSwitchBridge.isNetworkFailure(lastFailure);
+                    long retryDelay;
+                    if (!networkFailure) {
+                        resumeNetworkRetryCount = 0;
+                        retryDelay = failedRetryMillis();
+                    } else if (resumeNetworkRetryCount >= NETWORK_MAX_RETRY) {
+                        AccountSwitchConfig.Snapshot fresh = AccountSwitchConfig.readFresh();
+                        long roundIntervalMinutes = fresh.getAccountSwitchRoundIntervalMinutes();
+                        if (roundIntervalMinutes <= 0) {
+                            roundIntervalMinutes = Math.max(
+                                    BaseModel.getCheckInterval().getValue() / 60_000L, 1L);
+                        }
+                        roundFinishedAt = System.currentTimeMillis();
+                        clearRoundVisited();
+                        enterRoundWait(true, roundIntervalMinutes);
+                        Log.record("自动切号🔄️ 轮次切号连续网络失败 " + NETWORK_MAX_RETRY
+                                + " 次，放弃本次切换，进入轮次等待");
+                        retryDelay = -1L;
+                    } else {
+                        resumeNetworkRetryCount++;
+                        retryDelay = NETWORK_FAILED_RETRY_MILLIS;
+                    }
+                    if (retryDelay >= 0) {
                     /*
                      * 清掉上一轮的访问记录：这一轮还没真正开始（切换失败在重试），
                      * 带着旧集合会让重试成功后的新一轮一开头就 allVisited，
@@ -1672,7 +1709,6 @@ public final class AccountSwitchController {
                     persistRoundWait(roundFinishedAt, resumeAt);
                     if (StringUtil.isEmpty(pendingSwitchUid)) {
                         // 重试目标：账号列表里的第一个账号（登录记录在重试时再校验）
-                        // 重试目标：账号列表里的第一个账号（登录记录在重试时再校验）
                         for (AccountSwitchConfig.Account account :
                                 AccountSwitchConfig.getAccountSwitchAccounts()) {
                             if (account != null && !StringUtil.isEmpty(account.getUid())) {
@@ -1683,6 +1719,7 @@ public final class AccountSwitchController {
                     }
                     Log.record("自动切号🔄️ 轮次切号失败，" + (retryDelay / 60_000L)
                             + " 分钟后重试");
+                    }
                 }
             }
             if (stoppedTasks) {
