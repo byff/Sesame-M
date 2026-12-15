@@ -1506,16 +1506,16 @@ public class AntOrchard extends ModelTask {
                     + (batch ? "#一键5次" : "") + "#目标[" + targetSpreadTimes() + "次]"
                     + "#当前[" + (spreadUsedTimes + (batch ? BATCH_SPREAD_SIZE : 1)) + "次]");
 
-            // 检查施肥进度：单次只加 0.01%(1) 或 一键5次只加 0.05%(5) 即被限制施肥，当天不再施肥。
-            // 这是**风控信号**：服务端受理了请求却只让进度挪最小一格，继续施只会白耗肥料，故当日停。
+            // 检查施肥进度：服务端受理了请求但进度完全没动（delta == 0）才是风控信号，
+            // 继续施只会白耗肥料，故当日停。
+            // 单次施肥正常加 1 点、一键5次正常加 5 点，这些都是正常推进，不能当风控拦截。
             if (taobaoData.has("currentStage")) {
                 JSONObject stage = taobaoData.getJSONObject("currentStage");
                 int newProgress = stage.optInt("totalValue", fertilizerProgress);
                 int delta = newProgress - fertilizerProgress;
-                int spreadTimes = batch ? BATCH_SPREAD_SIZE : 1;
                 // delta 为负＝跨场景或基线过期，不作判据（判了会把没被限制的场景也停掉）
-                if (delta >= 0 && delta <= spreadTimes) {
-                    Log.record("施肥" + (batch ? "一键5次只加0.05%" : "1次只加0.01%") + "进度今日停止施肥！");
+                if (delta == 0) {
+                    Log.record("施肥" + (batch ? "一键5次" : "单次") + "进度未变化，今日停止施肥！#场景[" + sceneName + "]#施肥前进度[" + fertilizerProgress + "]#施肥后进度[" + newProgress + "]#已施肥次数[" + spreadUsedTimes + "/" + targetSpreadTimes() + "]");
                     Status.flagToday("spreadManureLimit:" + sceneName, userId);
                 }
                 fertilizerProgress = newProgress;
@@ -1603,6 +1603,7 @@ public class AntOrchard extends ModelTask {
     private boolean canSpreadManure(PlantScene scene) {
         // 检查是否达到今日限制
         if (Status.hasFlagToday("spreadManureLimit:" + scene.name())) {
+            Log.record("农场施肥⏭️[" + scene.name() + "]今日已被风控标记，跳过");
             return false;
         }
 

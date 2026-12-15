@@ -19,6 +19,7 @@ import io.github.aw1y2z.sesame.data.ModelGroup;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.model.normal.base.BaseModel;
 import io.github.aw1y2z.sesame.util.Log;
+import io.github.aw1y2z.sesame.util.NetworkUtil;
 import io.github.aw1y2z.sesame.util.NotificationUtil;
 import io.github.aw1y2z.sesame.util.ReloginState;
 import io.github.aw1y2z.sesame.util.StringUtil;
@@ -1657,26 +1658,36 @@ public final class AccountSwitchController {
                     } catch (Throwable t) {
                         Log.printStackTrace(TAG + "#恢复任务失败", t);
                     }
+                }
+                /*
+                 * 失败后不能就这么算了：轮次等待已经结束、resumeAt 也过期了，
+                 * 若只恢复运行就再也没人触发这次切换，下一轮会被整个跳过。
+                 * 这里把等待重新排上，等 failedRetryMillis 后再试一次。
+                 *
+                 * pendingSwitchUid 在进入 resumeSwitch 前被清空了，
+                 * 这里从账号配置里还原目标 —— 它就是这一轮要切过去的账号。
+                 */
+                /*
+                 * 网络不通（UnknownHostException 等）重试再快也没用：每分钟一次
+                 * 会把轮次等待刷成无限循环（夜间深睡眠下 DNS 解析失败就是典型场景）。
+                 * 网络类失败拉长到 3 分钟，且最多 5 次；超过就放弃本次轮次切号，
+                 * 进入轮次等待，等下一轮网络恢复再试。
+                 */
+                boolean networkFailure = lastFailure != null
+                        && AlipayAccountSwitchBridge.isNetworkFailure(lastFailure);
+                long retryDelay;
+                if (!networkFailure) {
+                    resumeNetworkRetryCount = 0;
+                    retryDelay = failedRetryMillis();
+                } else {
                     /*
-                     * 失败后不能就这么算了：轮次等待已经结束、resumeAt 也过期了，
-                     * 若只恢复运行就再也没人触发这次切换，下一轮会被整个跳过。
-                     * 这里把等待重新排上，等 failedRetryMillis 后再试一次。
-                     *
-                     * pendingSwitchUid 在进入 resumeSwitch 前被清空了，
-                     * 这里从账号配置里还原目标 —— 它就是这一轮要切过去的账号。
+                     * 网络不通先唤醒：requestNetwork + 点亮屏幕（设置开关），
+                     * 实测亮屏后约 1.6 秒系统就分配可用网络，唤醒后 10 秒即重试。
                      */
-                    /*
-                     * 网络不通（UnknownHostException 等）重试再快也没用：每分钟一次
-                     * 会把轮次等待刷成无限循环（夜间深睡眠下 DNS 解析失败就是典型场景）。
-                     * 网络类失败拉长到 3 分钟，且最多 5 次；超过就放弃本次轮次切号，
-                     * 进入轮次等待，等下一轮网络恢复再试。
-                     */
-                    boolean networkFailure = lastFailure != null
-                            && AlipayAccountSwitchBridge.isNetworkFailure(lastFailure);
-                    long retryDelay;
-                    if (!networkFailure) {
+                    boolean recovered = NetworkUtil.recoverNetworkThenReady(20_000L);
+                    if (recovered) {
                         resumeNetworkRetryCount = 0;
-                        retryDelay = failedRetryMillis();
+                        retryDelay = 10_000L;
                     } else if (resumeNetworkRetryCount >= NETWORK_MAX_RETRY) {
                         AccountSwitchConfig.Snapshot fresh = AccountSwitchConfig.readFresh();
                         long roundIntervalMinutes = fresh.getAccountSwitchRoundIntervalMinutes();
@@ -1694,7 +1705,8 @@ public final class AccountSwitchController {
                         resumeNetworkRetryCount++;
                         retryDelay = NETWORK_FAILED_RETRY_MILLIS;
                     }
-                    if (retryDelay >= 0) {
+                }
+                if (retryDelay >= 0) {
                     /*
                      * 清掉上一轮的访问记录：这一轮还没真正开始（切换失败在重试），
                      * 带着旧集合会让重试成功后的新一轮一开头就 allVisited，
@@ -1719,7 +1731,6 @@ public final class AccountSwitchController {
                     }
                     Log.record("自动切号🔄️ 轮次切号失败，" + (retryDelay / 60_000L)
                             + " 分钟后重试");
-                    }
                 }
             }
             if (stoppedTasks) {
@@ -1730,19 +1741,6 @@ public final class AccountSwitchController {
     }
 
 
-    /**
-     * 发起一次跨账号执行：切到目标账号跑指定的功能模块，跑完切回执行前的账号。
-     * <p>
-     * 界面上「账号2 的森林 → 执行」走的就是这里：原先只是跑当前登录账号的森林，
-     * 用户想的是跑账号2 的森林。
-     * <p>
-     * 执行完切回执行前的账号（不是常态保持账号）：手动打断的那一轮继续往下走，
-     * 轮次进度不中断。
-     *
-     * @param targetUid  目标账号 uid；为空或与当前账号相同则不切号，直接跑模块
-     * @param groupCodes 要执行的功能模块 code 列表；为空表示全部模块
-     * @return 是否已受理
-     */
     /**
      * 抢占正在进行的轮次切号（手动执行优先，切换是主需求）。
      * <p>
@@ -2304,9 +2302,11 @@ public final class AccountSwitchController {
                     boolean shouldRetry;
                     long retryDelay;
                     if (networkFailure) {
+                        // 网络不通先唤醒：requestNetwork + 点亮屏幕（设置开关），再按原节奏重试
+                        NetworkUtil.recoverNetworkThenReady(20_000L);
+                        retryDelay = NETWORK_FAILED_RETRY_MILLIS;
                         shouldRetry = (retryable || scheduledSwitchRestored)
                                 && scheduledRetryCount < NETWORK_MAX_RETRY;
-                        retryDelay = NETWORK_FAILED_RETRY_MILLIS;
                     } else {
                         shouldRetry = (retryable || scheduledSwitchRestored)
                                 && scheduledRetryCount < SCHEDULED_MAX_RETRY;

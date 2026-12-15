@@ -8,6 +8,7 @@ import android.net.NetworkRequest;
 import android.os.Build;
 import android.os.PowerManager;
 
+import io.github.aw1y2z.sesame.data.AppConfig;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 
 /**
@@ -162,6 +163,32 @@ public final class NetworkUtil {
             return "网关不可达#建连超时5s";
         } catch (Throwable t) {
             return "网关不可达#" + t.getClass().getSimpleName() + ":" + t.getMessage();
+        }
+    }
+
+    /**
+     * 网络不通时的一次恢复：唤醒 WiFi/移动数据 + 点亮屏幕，然后等网络就绪。
+     * <p>夜间深睡下切号 RPC 抛 UnknownHostException 就是典型场景——
+     * requestNetwork 在深睡下未必拉得回网络，亮屏实测约 1.6 秒系统就分配可用网络。
+     * 唤醒后调用方应当立即重试切号。
+     *
+     * @param timeoutMillis 最长等待毫秒数
+     * @return true=网络已就绪；false=超时仍未就绪（调用方仍可照常重试，不当作放弃依据）
+     */
+    public static boolean recoverNetworkThenReady(long timeoutMillis) {
+        try {
+            if (isNetworkReady()) {
+                return true;
+            }
+            wakeNetwork();
+            if (Boolean.TRUE.equals(AppConfig.INSTANCE.getWakeScreenOnNetworkFail())) {
+                wakeScreen(timeoutMillis);
+            }
+            Log.record("网络恢复#已唤醒 WiFi/移动数据与屏幕，等待网络就绪#" + describeNetworkState());
+            return awaitNetworkReady(timeoutMillis);
+        } catch (Throwable t) {
+            Log.record("网络恢复失败#" + t.getClass().getSimpleName() + ":" + t.getMessage());
+            return false;
         }
     }
 
