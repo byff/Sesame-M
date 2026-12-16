@@ -315,4 +315,113 @@ public class AntOrchardRpcCall {
         return orchardSyncIndex();
     }
 
+    /* ============ 农场广告类肥料领取 ============ */
+
+    /** 申请一次可领肥料的广告播放位 */
+    public static String openAdSlot() {
+        org.json.JSONArray args = new org.json.JSONArray();
+        org.json.JSONObject body = new org.json.JSONObject();
+        try {
+            body.put("spaceCode", "BABA_FARM_EXPAND_FEEDS");
+            body.put("source", "staticLinkFeed");
+            args.put(body);
+        } catch (Exception ignored) {
+        }
+        return ApplicationHook.requestString(
+                "com.alipay.adtask.biz.mobilegw.service.interaction.create", args.toString());
+    }
+
+    /** 结束一次广告播放位并结算肥料奖励 */
+    public static String settleAdSlot(String playBizId) {
+        org.json.JSONArray args = new org.json.JSONArray();
+        org.json.JSONObject body = new org.json.JSONObject();
+        try {
+            body.put("playBizId", playBizId == null ? "" : playBizId);
+            body.put("source", "staticLinkFeed");
+            args.put(body);
+        } catch (Exception ignored) {
+        }
+        return ApplicationHook.requestString(
+                "com.alipay.adtask.biz.mobilegw.service.interaction.finish", args.toString());
+    }
+
+    /** 查询 feeds 广告播放位，拿播放凭证和事件奖励信息 */
+    public static String fetchAdSlotInfo(String spaceCode, String session) {
+        try {
+            org.json.JSONObject pos = new org.json.JSONObject();
+            pos.put("extMap", new org.json.JSONObject());
+            pos.put("referInfo", new org.json.JSONObject());
+            pos.put("searchInfo", new org.json.JSONObject());
+            pos.put("spaceCode", spaceCode);
+
+            org.json.JSONObject page = new org.json.JSONObject();
+            page.put("adComponentType", "FEEDS");
+            page.put("adComponentVersion", "4.28.66");
+            page.put("enableFusion", true);
+            page.put("networkType", "WIFI");
+            page.put("pageFrom", "ch_url-https://render.alipay.com/p/yuyan/180020010001263018/game.html");
+            page.put("pageNo", 1);
+            page.put("pageUrl", "https://render.alipay.com/p/yuyan/180020010001256918/multi-stage-task.html"
+                    + "?caprMode=sync&spaceCodeFeeds=" + spaceCode + "&usePlayLink=true");
+            page.put("session", session);
+            page.put("unionAppId", "2060090000304921");
+            page.put("usePlayLink", "true");
+            page.put("xlightRuntimeSDKversion", "4.28.66");
+            page.put("xlightSDKType", "h5");
+            page.put("xlightSDKVersion", "4.28.66");
+
+            org.json.JSONObject req = new org.json.JSONObject();
+            req.put("positionRequest", pos);
+            req.put("sdkPageInfo", page);
+            return ApplicationHook.requestString("com.alipay.adexchange.ad.facade.xlightPlugin",
+                    new org.json.JSONArray().put(req).toString());
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    /** 结算 feeds 广告播放位，携带播放事件信息 */
+    public static String settleAdSlotWithEvent(String playBizId, String taskSceneCode,
+                                              String taskType, org.json.JSONObject event) {
+        try {
+            org.json.JSONObject ext = new org.json.JSONObject();
+            ext.put("iepTaskSceneCode", taskSceneCode == null ? "" : taskSceneCode);
+            ext.put("iepTaskType", taskType == null ? "" : taskType);
+
+            org.json.JSONObject body = new org.json.JSONObject();
+            body.put("extendInfo", ext);
+            body.put("playBizId", playBizId == null ? "" : playBizId);
+            if (event != null) {
+                body.put("playEventInfo", event);
+            }
+            body.put("source", "staticLinkFeed");
+            return ApplicationHook.requestString("com.alipay.adtask.biz.mobilegw.service.interaction.finish",
+                    new org.json.JSONArray().put(body).toString());
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    /* ============ 互通美食 / 小队亲密度 ============ */
+
+    private static final String RPC_VERSION_NEW = "20260721.01";
+
+    /** 互通美食联动任务查询 */
+    public static String orchardLazyIndexForCuisine() {
+        return ApplicationHook.requestString("com.alipay.antorchard.orchardLazyIndex",
+                "[{\"appMode\":\"normal\",\"canAddHome\":false,\"currentPlantScene\":\"main\","
+                        + "\"diversionSource\":\"DEFAULT\",\"hasWaitExchange\":false,"
+                        + "\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\","
+                        + "\"source\":\"ZHUANGYUAN_QIPAO_GJSL\",\"version\":\"" + RPC_VERSION_NEW + "\"}]");
+    }
+
+    /** 互通美食任务专用施肥：单次、非批量 */
+    public static String spreadManureForCuisine(String wua) {
+        String wuaField = (wua == null || wua.isEmpty()) ? "" : ",\"wua\":\"" + wua + "\"";
+        return ApplicationHook.requestString("com.alipay.antfarm.orchardSpreadManure",
+                "[{\"plantScene\":\"main\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\","
+                        + "\"source\":\"ZHUANGYUAN_QIPAO_GJSL\",\"useBatchSpread\":false,"
+                        + "\"version\":\"" + RPC_VERSION_NEW + "\"" + wuaField + "}]");
+    }
+
 }

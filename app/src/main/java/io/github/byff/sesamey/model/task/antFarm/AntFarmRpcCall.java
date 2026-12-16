@@ -34,6 +34,17 @@ public class AntFarmRpcCall {
             "\"userId\":\"" + userId + "\",\"version\":\"" + VERSION + "\"}]");
     }
 
+    /** 指定 source 进园（如庄园气泡的 ZHUANGYUAN_QIPAO_GJSL 下拉起联动任务） */
+    public static String enterFarmBySource(String userId, String source) {
+        String shareUniqueId = System.currentTimeMillis() + "_" + userId;
+        return ApplicationHook.requestString("com.alipay.antfarm.enterFarm",
+            "[{\"animalId\":\"\",\"bizCode\":\"\",\"farmId\":\"\",\"gotoneScene\":\"\",\"gotoneTemplateId\":\"\"," +
+            "\"groupId\":\"\",\"growthExtInfo\":\"\",\"inviteUserId\":\"\",\"masterFarmId\":\"\",\"queryLastRecordNum\":true,\"recall\":false," +
+            "\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"shareId\":\"\",\"shareUniqueId\":\"" + shareUniqueId + "\"," +
+            "\"source\":\"" + (source == null ? "" : source) + "\",\"starFarmId\":\"\",\"subBizCode\":\"\",\"touchRecordId\":\"\"," +
+            "\"userId\":\"" + userId + "\",\"version\":\"" + VERSION + "\"}]");
+    }
+
     // 一起拿小鸡饲料
     public static String letsGetChickenFeedTogether() {
         String args1 = "[{\"needHasInviteUserByCycle\":\"true\",\"requestType\":\"RPC\"," + "\"sceneCode" + "\":\"ANTFARM_P2P\",\"source\":\"ANTFARM\",\"startIndex\":0," + "\"version\":\"" + VERSION + "\"}]";

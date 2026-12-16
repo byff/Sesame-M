@@ -75,12 +75,39 @@ public class AntOrchard extends ModelTask {
     private BooleanModelField AutoOrchardChouChouLeTaskList;
     private SelectModelField OrchardChouChouLeTaskList;
     private BooleanModelField supportAgriDraw;
+    private BooleanModelField orchardAdRightsTask;
+    private BooleanModelField orchardAutoChangeSeed;
+    private BooleanModelField orchardTeamIntimacy;
+    private BooleanModelField orchardFarmLink;
+    private BooleanModelField orchardLimitedTimeChallenge;
+    private BooleanModelField orchardSubplotsTask;
     private static int fertilizerProgress = 0;
 
     /** 今日「道具突破 219」是否已尝试过（每次运行只试一次）。 */
     private static boolean breakthrough219TriedToday = false;
     /** 本轮「道具突破 219」是否已尝试过。 */
     private static boolean breakthrough219TriedThisRun = false;
+
+    /* ============ 换种 / 队员让路 / 219 道具突破状态 ============ */
+    private static final int ROLE_UNKNOWN = 0;
+    private static final int ROLE_CAPTAIN = 1;
+    private static final int ROLE_MEMBER = 2;
+    private static final int BREAKTHROUGH_219_TARGET = 219;
+    private static final int BREAKTHROUGH_204_TARGET = 204;
+    private static int teamRole = ROLE_UNKNOWN;
+    /** 服务端是否允许换种（canChangeSeed） */
+    private boolean orchardCanExchange = false;
+    private Boolean curCanChangeSeed = null;
+    private String curSeedCode = "";
+    private String curSeedName = "";
+    private String curSeedValue = "";
+    private int curSeedPrice = -1;
+    private int curSeedLevel = -1;
+    private int curSeedTotalValue = 0;
+    private double curSeedPercent = 0.0d;
+    /** 兔子自产肥料快照（extraInfoGet 回包解析，缺失时由 OrchardRabbitGain 内部补查） */
+    private static double rabbitAmount = -1;
+    private static int rabbitMaxAmount = -1;
 
     static int getFertilizerProgress() {
         return fertilizerProgress;
@@ -164,6 +191,17 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(OrchardChouChouLeTaskList = new SelectModelField("OrchardChouChouLeTaskList", "抽抽乐任务 | 黑名单列表", new LinkedHashSet<>(), AlipayOrchardChouChouLeTaskList::getList).setDependsOn("AutoOrchardChouChouLeTaskList"));
         modelFields.addField(supportAgriDraw = new BooleanModelField("supportAgriDraw", "助农刮刮乐(好农货抽抽乐)", false)
                 .setDescription("自动领取助农成就奖励（各阶段肥料）并刮刮乐，与「抽抽乐(阿肥寻宝记)」是两个不同活动"));
+        modelFields.addField(orchardAdRightsTask = new BooleanModelField("orchardAdRightsTask", "农场广告权益任务(扩展广告/施肥礼包广告/任务肥料)", false)
+                .setDescription("通过观看广告领取肥料：扩展推荐位广告、施肥礼包广告、任务肥料"));
+        modelFields.addField(orchardAutoChangeSeed = new BooleanModelField("orchardAutoChangeSeed", "队长换种/队员让路", false)
+                .setDependsOn("orchardSpreadManure")
+                .setDescription("仅队长生效：当前是20-30元档作物、等级≥12且当前等级进度≥30%时自动换成10-20元档价值最高的种子；队员在同一条件下会停止施肥让路，等队长换种"));
+        modelFields.addField(orchardTeamIntimacy = new BooleanModelField("orchardTeamIntimacy", "小队亲密度肥料礼包", false));
+        modelFields.addField(orchardFarmLink = new BooleanModelField("orchardFarmLink", "庄园互通美食", false)
+                .setDependsOn("orchardSpreadManure")
+                .setDescription("219模式剩最后1次施肥时进庄园完成联动美食任务并领奖励"));
+        modelFields.addField(orchardLimitedTimeChallenge = new BooleanModelField("orchardLimitedTimeChallenge", "限时挑战", false));
+        modelFields.addField(orchardSubplotsTask = new BooleanModelField("orchardSubplotsTask", "许愿/营地支线", false));
         return modelFields;
     }
 
@@ -196,6 +234,13 @@ public class AntOrchard extends ModelTask {
             // 额外信息获取（每日肥料包）
             extraInfoGet();
 
+            // 兔子自产肥料：满了收、没满零请求
+            try {
+                OrchardRabbitGain.claimIfFull((int) rabbitAmount, rabbitMaxAmount, userId);
+            } catch (Throwable t) {
+                Log.err(TAG, "兔子肥料 err:", t);
+            }
+
             // 执行农场任务
             if (orchardListTask.getValue()) {
                 orchardListTask();
@@ -224,6 +269,25 @@ public class AntOrchard extends ModelTask {
             // 助农刮刮乐（好农货抽抽乐）
             if (supportAgriDraw.getValue()) {
                 orchardSupportAgriDraw();
+            }
+
+            // 农场广告权益任务（扩展广告/施肥礼包广告/任务肥料）
+            collectOrchardAdFertilizer();
+
+            // 小队亲密度肥料礼包
+            if (orchardTeamIntimacy.getValue()) {
+                orchardTeamIntimacy();
+            }
+
+            // 限时挑战
+            if (orchardLimitedTimeChallenge.getValue()) {
+                limitedTimeChallenge();
+            }
+
+            // 许愿/营地支线
+            if (orchardSubplotsTask.getValue()) {
+                querySubplotsActivity("WISH");
+                querySubplotsActivity("CAMP");
             }
         } catch (Throwable t) {
             Log.err(TAG, "start.run err:", t);
@@ -801,6 +865,31 @@ public class AntOrchard extends ModelTask {
             // 处理淘宝数据（果树状态）
             handleTaobaoData(jo.getString("taobaoData"), jo.optString("currentPlantScene", "main"));
 
+            // 兔子自产肥料快照
+            extractRabbitSnapshot(jo);
+
+            // 队伍角色判定（三态）：teamMembers 里 self=true 的那位是队长还是队员
+            teamRole = ROLE_UNKNOWN;
+            JSONArray teamMembers = jo.optJSONArray("teamMembers");
+            if (teamMembers != null) {
+                for (int i = 0; i < teamMembers.length(); i++) {
+                    JSONObject member = teamMembers.optJSONObject(i);
+                    if (member != null && member.optBoolean("self", false)) {
+                        if (member.has("captain")) {
+                            teamRole = member.optBoolean("captain", false) ? ROLE_CAPTAIN : ROLE_MEMBER;
+                        }
+                        break;
+                    }
+                }
+            }
+            if (teamRole == ROLE_UNKNOWN) {
+                if (Status.hasFlagToday(OrchardTeamIntimacy.roleTag(true, userId))) {
+                    teamRole = ROLE_CAPTAIN;
+                } else if (Status.hasFlagToday(OrchardTeamIntimacy.roleTag(false, userId))) {
+                    teamRole = ROLE_MEMBER;
+                }
+            }
+
             // 处理金蛋
             if (drawGameCenterAward.getValue()) {
                 JSONObject goldenEggInfo = jo.optJSONObject("goldenEggInfo");
@@ -1334,6 +1423,31 @@ public class AntOrchard extends ModelTask {
         }
     }
 
+    /** 从 orchardIndex 回包解析兔子自产肥料快照 selfProduct */
+    private static void extractRabbitSnapshot(JSONObject jo) {
+        try {
+            JSONObject data = jo.optJSONObject("data");
+            if (data == null) {
+                return;
+            }
+            JSONObject self = data.optJSONObject("selfProduct");
+            if (self == null) {
+                JSONObject extra = data.optJSONObject("extraData");
+                self = extra == null ? null : extra.optJSONObject("selfProduct");
+            }
+            if (self == null) {
+                return;
+            }
+            try {
+                rabbitAmount = Double.parseDouble(self.optString("amount", "-1"));
+            } catch (Throwable ignored) {
+                rabbitAmount = -1;
+            }
+            rabbitMaxAmount = self.optInt("maxAmount", -1);
+        } catch (Throwable ignored) {
+        }
+    }
+
     /**
      * 处理淘宝数据（果树生长状态）
      */
@@ -1343,6 +1457,27 @@ public class AntOrchard extends ModelTask {
             JSONObject plantInfo = jo.getJSONObject("gameInfo").getJSONObject("plantInfo");
             JSONObject seedStage = plantInfo.getJSONObject("seedStage");
 
+            // 换种判断依据：当前作物身份 / 等级 / 进度 / 档位
+            orchardCanExchange = plantInfo.optBoolean("canExchange", false);
+            if (seedStage != null) {
+                curSeedCode = seedStage.optString("seedCode", "");
+                curSeedName = seedStage.optString("seedName", "");
+                curSeedLevel = seedStage.optInt("stageLevel", -1);
+                curSeedValue = seedStage.optString("priceValue", seedStage.optString("seedValue", ""));
+                curSeedPercent = seedStage.optDouble("currentLevelProgressPercentage", 0.0d);
+                try {
+                    String pv = seedStage.optString("virtualValue", seedStage.optString("promotionPriceYuan", ""));
+                    curSeedPrice = pv.isEmpty() ? -1 : (int) Double.parseDouble(pv.trim());
+                } catch (Throwable ignored) {
+                    curSeedPrice = -1;
+                }
+            }
+            JSONObject changeSeedInfo = jo.optJSONObject("gameInfo") != null
+                    ? jo.optJSONObject("gameInfo").optJSONObject("changeSeedInfo") : null;
+            if (changeSeedInfo != null && changeSeedInfo.has("canChangeSeed")) {
+                curCanChangeSeed = changeSeedInfo.optBoolean("canChangeSeed", false);
+            }
+
             // 检查是否可兑换
             if (plantInfo.getBoolean("canExchange")) {
                 Log.i("农场果树似乎可以兑换了！");
@@ -1350,10 +1485,10 @@ public class AntOrchard extends ModelTask {
                 TreeMatureState.mark(userId);
             }
             // 更新施肥进度（存服务端阶段文案 + totalValue + 今日起始值 + 等级/等级进度）
-            if (seedStage.has("totalValue")) {
+            if (seedStage != null && seedStage.has("totalValue")) {
                 fertilizerProgress = seedStage.getInt("totalValue");
+                curSeedTotalValue = fertilizerProgress;
                 String stageText = seedStage.optString("stageText", "");
-                // 数字等级：stageLevel；当前等级进度：currentLevelProgressPercentage；当前等级内进度：currentProgress
                 int level = seedStage.optInt("level", seedStage.optInt("stageLevel", -1));
                 double levelProgress = seedStage.optDouble("currentLevelProgressPercentage", -1);
                 int currentProgress = seedStage.optInt("currentProgress", -1);
@@ -1432,7 +1567,30 @@ public class AntOrchard extends ModelTask {
                     // 突破成功，重读配置快照并本轮不再批量
                     snapshotSpreadConfig();
                     spreadUseBatchThisTime = false;
+                } else {
+                    // 突破失败：降级为 204 模式，用一键5次批量收尾到 204
+                    Log.record("农场施肥⚠️[219突破失败，降级为204模式，用一键5次批量收尾]");
+                    spreadUseBatchThisTime = true;
+                    // 再施一轮批量，凑到 204
+                    for (int i = 0; i < 5; i++) {
+                        if (!canSpreadManure(PlantScene.main)) {
+                            break;
+                        }
+                        if (doSpreadManure(PlantScene.main)) {
+                            Log.farm("农场施肥🎯[降级204批量施肥][" + (i + 1) + "/5]");
+                        } else {
+                            break;
+                        }
+                        TimeUtil.sleep(RandomUtil.nextInt(300, 800));
+                    }
                 }
+            }
+
+            // 互通美食：219 模式剩最后 1 次施肥额度时进庄园完成联动美食任务
+            if (orchardFarmLink.getValue() && isBreakthrough219Mode()
+                    && fertilizerProgress >= 200 && fertilizerProgress < 219) {
+                FarmOrchardLink.executeIfNeeded(isBreakthrough219Mode(), fertilizerProgress,
+                        spreadCfgCountLimit, userId);
             }
         } catch (Throwable t) {
             Log.err(TAG, "orchardSpreadManure err:", t);
@@ -1518,6 +1676,8 @@ public class AntOrchard extends ModelTask {
     private boolean doSpreadManure(PlantScene scene) {
         try {
             String sceneName = scene.name();
+            // 队长换种：满足条件时先换种，重置进度基线后再施肥
+            tryChangeSeed("doSpreadManure");
             String wua = getWua();
             String result = AntOrchardRpcCall.orchardSpreadManure(sceneName, spreadUseBatchThisTime, wua);
             JSONObject jo = new JSONObject(result);
@@ -1684,6 +1844,17 @@ public class AntOrchard extends ModelTask {
 
         int limit = targetSpreadTimes();
         if (limit <= 0) {
+            return false;
+        }
+
+        // 队员让路：队长换种开关开、确认是队员、满足换种条件时停止施肥
+        if (memberShouldWait()) {
+            if (!spreadLimitLoggedThisRun) {
+                spreadLimitLoggedThisRun = true;
+                Log.record("队员换种让路⏭️[当前" + curSeedName + "进度"
+                        + String.format("%.2f", OrchardChangeSeed.percentOf(curSeedTotalValue, curSeedPercent))
+                        + "%[等级" + curSeedLevel + "], 等队长换种]");
+            }
             return false;
         }
 
@@ -2780,6 +2951,400 @@ public class AntOrchard extends ModelTask {
         } catch (Throwable t) {
             Log.err(TAG, "limitedTimeChallenge err:", t);
         }
+    }
+
+    /* ============ 队长换种 / 队员让路 ============ */
+
+    private boolean changeSeedEnabled() {
+        return orchardAutoChangeSeed.getValue().booleanValue();
+    }
+
+    /** 队员是否该停施肥：队长换种开关开、确认是队员、20-30元档、等级≥12、进度≥30% */
+    private boolean memberShouldWait() {
+        if (!changeSeedEnabled() || teamRole != ROLE_MEMBER) {
+            return false;
+        }
+        if (orchardCanExchange) {
+            return false;
+        }
+        if (!OrchardChangeSeed.reachChangeLevel(curSeedLevel)) {
+            return false;
+        }
+        if (OrchardChangeSeed.tierOfCurrent(curSeedValue, curSeedPrice) != 20) {
+            return false;
+        }
+        if (!OrchardChangeSeed.inChangeWindow(curSeedTotalValue, curSeedPercent)) {
+            return false;
+        }
+        if (curCanChangeSeed != null && !curCanChangeSeed.booleanValue()) {
+            return false;
+        }
+        return true;
+    }
+
+    /** 队长换种：满足条件时调用 OrchardChangeSeed，成功后重置进度基线 */
+    private boolean tryChangeSeed(String where) {
+        if (!changeSeedEnabled() || orchardCanExchange) {
+            return false;
+        }
+        if (teamRole != ROLE_CAPTAIN) {
+            return false;
+        }
+        try {
+            if (!OrchardChangeSeed.changeSeedIfNeeded(curSeedLevel, curSeedTotalValue,
+                    curSeedPercent, curSeedValue, curSeedPrice, curSeedName, curSeedCode,
+                    curCanChangeSeed)) {
+                return false;
+            }
+        } catch (Throwable t) {
+            Log.i(TAG, "tryChangeSeed err(" + where + "): " + t);
+            return false;
+        }
+        fertilizerProgress = 0;
+        curSeedTotalValue = 0;
+        curSeedPercent = 0.0d;
+        curSeedLevel = -1;
+        curSeedValue = "";
+        curSeedPrice = -1;
+        curSeedCode = "";
+        curSeedName = "";
+        return true;
+    }
+
+    /* ============ 小队亲密度 ============ */
+
+    private void orchardTeamIntimacy() {
+        try {
+            String res = AntOrchardRpcCall.orchardSyncIndex();
+            if (res == null || res.isEmpty()) {
+                return;
+            }
+            JSONObject jo = new JSONObject(res);
+            if (!"100000000".equals(jo.optString("code"))) {
+                return;
+            }
+            JSONObject intimacyInfo = jo.optJSONObject("intimacyInfo");
+            if (intimacyInfo == null) {
+                Log.record("小队亲密度⏭️[响应缺少亲密度信息]");
+                return;
+            }
+            int level = intimacyInfo.optInt("intimacyLevel", 0);
+            String levelName = intimacyInfo.optString("intimacyLevelName", "Lv" + level);
+            OrchardTeamIntimacy.claimFertilizer(level, levelName, userId, "ORCHARD");
+        } catch (Throwable t) {
+            Log.err(TAG, "orchardTeamIntimacy err:", t);
+        }
+    }
+
+    /* ============ 农场广告权益任务 ============ */
+
+    private void collectOrchardAdFertilizer() {
+        if (!orchardAdRightsTask.getValue().booleanValue()) {
+            return;
+        }
+        try {
+            runExpandAdLoop();
+            TimeUtil.sleep(RandomUtil.nextInt(1200, 2000));
+            runFeedsAdLoop();
+            runManureClaimLoop();
+        } catch (Throwable t) {
+            Log.err(TAG, "农场广告权益任务异常:", t);
+            Log.record("农场广告权益⚠️[执行异常：" + t.getMessage() + "]");
+        }
+    }
+
+    private static void runExpandAdLoop() {
+        int done = 0;
+        int totalGram = 0;
+        try {
+            for (int i = 0; i < 10; i++) {
+                String created = AntOrchardRpcCall.openAdSlot();
+                if (created == null || created.isEmpty()) {
+                    Log.record("农场广告权益⏸️[扩展广告]第" + (i + 1) + "轮无返回，结束");
+                    break;
+                }
+                JSONObject c = new JSONObject(created);
+                if (!gatewayOk(c)) {
+                    Log.record("农场广告权益⏸️[扩展广告]第" + (i + 1) + "轮申请失败：" + gatewayBrief(c));
+                    break;
+                }
+                JSONObject limit = c.optJSONObject("frequencyLimitInfo");
+                if (limit != null && limit.optBoolean("reachFrequencyLimit", false)) {
+                    Log.record("农场广告权益⏭️[扩展广告]已达当日频控上限，今日不再领");
+                    break;
+                }
+                String bizId = pickPlayBizId(c);
+                if (bizId.isEmpty()) {
+                    Log.record("农场广告权益⏸️[扩展广告]第" + (i + 1) + "轮未返回播放业务号，结束");
+                    break;
+                }
+                TimeUtil.sleep(RandomUtil.nextInt(2000, 3200));
+                String settled = AntOrchardRpcCall.settleAdSlot(bizId);
+                if (settled == null || settled.isEmpty()) {
+                    Log.record("农场广告权益⏸️[扩展广告]第" + (i + 1) + "轮结算无返回，结束");
+                    break;
+                }
+                JSONObject s = new JSONObject(settled);
+                if (!gatewayOk(s)) {
+                    Log.record("农场广告权益⏸️[扩展广告]第" + (i + 1) + "轮结算失败：" + gatewayBrief(s));
+                    break;
+                }
+                int gram = extractRewardGram(s);
+                done++;
+                if (gram > 0) {
+                    totalGram += gram;
+                    Log.farm("农场广告施肥🎁[扩展广告+" + gram + "g][累计" + totalGram + "g]");
+                } else {
+                    Log.farm("农场广告施肥🎁[扩展广告第" + done + "次完成]");
+                }
+                TimeUtil.sleep(RandomUtil.nextInt(1800, 2800));
+            }
+            if (done > 0) {
+                Log.record("农场广告权益📊[扩展广告]完成" + done + "次，累计+" + totalGram + "g");
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "扩展广告 err:", t);
+            Log.record("农场广告权益⚠️[扩展广告异常：" + t.getMessage() + "]");
+        }
+    }
+
+    private static void runFeedsAdLoop() {
+        final String spaceCode = "SFLBQFDC_FEEDS_20250221144710";
+        if (Status.hasFlagToday("orchard::sflbqfdc_done")) {
+            Log.record("农场广告权益⏭️[施肥礼包广告]今日已达上限，跳过");
+            return;
+        }
+        int done = 0;
+        int totalGram = 0;
+        try {
+            for (int i = 0; i < 55; i++) {
+                String info = AntOrchardRpcCall.fetchAdSlotInfo(spaceCode,
+                        "u_sf1fe_" + Long.toHexString(System.currentTimeMillis()));
+                if (info == null || info.isEmpty()) {
+                    Log.record("农场广告权益⏸️[施肥礼包广告]第" + (i + 1) + "轮无返回，结束");
+                    break;
+                }
+                JSONObject root = new JSONObject(info);
+                JSONObject playing = root.optJSONObject("playingResult");
+                if (playing == null) {
+                    JSONObject data = root.optJSONObject("resData");
+                    if (data != null) {
+                        playing = data.optJSONObject("playingResult");
+                    }
+                }
+                if (playing == null) {
+                    Log.record("农场广告权益⏸️[施肥礼包广告]第" + (i + 1) + "轮无广告可播，结束");
+                    break;
+                }
+                String bizId = playing.optString("playingBizId");
+                JSONObject detail = playing.optJSONObject("eventRewardDetail");
+                JSONArray rewards = detail == null ? null : detail.optJSONArray("eventRewardInfoList");
+                JSONObject event = rewards != null && rewards.length() > 0 ? rewards.optJSONObject(0) : null;
+                if (bizId.isEmpty() || event == null) {
+                    Log.record("农场广告权益⏸️[施肥礼包广告]第" + (i + 1) + "轮返回缺播放号或奖励信息，结束");
+                    break;
+                }
+                TimeUtil.sleep(RandomUtil.nextInt(2000, 3200));
+                String settled = AntOrchardRpcCall.settleAdSlotWithEvent(bizId, "", spaceCode, event);
+                if (settled == null || settled.isEmpty()) {
+                    Log.record("农场广告权益⏸️[施肥礼包广告]第" + (i + 1) + "轮结算无返回，结束");
+                    break;
+                }
+                JSONObject s = new JSONObject(settled);
+                if (!gatewayOk(s)) {
+                    String errCode = s.optString("errCode", s.optString("resultCode", ""));
+                    if ("602".equals(errCode)) {
+                        Status.flagToday("orchard::sflbqfdc_done");
+                        Log.record("农场广告权益✅[施肥礼包广告]已达今日上限(602)，明天再来");
+                    } else {
+                        Log.record("农场广告权益⏸️[施肥礼包广告]第" + (i + 1) + "轮结算失败：" + gatewayBrief(s));
+                    }
+                    break;
+                }
+                int gram = extractRewardGram(s);
+                if (gram <= 0) {
+                    gram = event.optInt("rewardAmount", event.optInt("rewardNum", 0));
+                }
+                if (gram <= 0) {
+                    gram = pickIntByKey(event, "rewardPrice");
+                }
+                done++;
+                if (gram > 0) {
+                    totalGram += gram;
+                    Log.farm("农场广告施肥🎁[施肥礼包广告+" + gram + "g][第" + done + "次][累计" + totalGram + "g]");
+                } else {
+                    Log.farm("农场广告施肥🎁[施肥礼包广告第" + done + "次完成]");
+                }
+                TimeUtil.sleep(RandomUtil.nextInt(1800, 2800));
+            }
+            if (done > 0) {
+                Log.record("农场广告权益📊[施肥礼包广告]完成" + done + "次，累计+" + totalGram + "g");
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "施肥礼包广告 err:", t);
+            Log.record("农场广告权益⚠️[施肥礼包广告异常：" + t.getMessage() + "]");
+        }
+    }
+
+    private static void runManureClaimLoop() {
+        int claimed = 0;
+        try {
+            String result = AntOrchardRpcCall.orchardListTask();
+            if (result == null || result.isEmpty()) {
+                return;
+            }
+            JSONObject root = new JSONObject(result);
+            if (!MessageUtil.checkResultCode(TAG, root)) {
+                return;
+            }
+            JSONArray tasks = root.optJSONArray("taskList");
+            if (tasks == null || tasks.length() == 0) {
+                return;
+            }
+            for (int i = 0; i < tasks.length(); i++) {
+                JSONObject t = tasks.optJSONObject(i);
+                if (t == null) {
+                    continue;
+                }
+                JSONObject display = t.optJSONObject("taskDisplayConfig");
+                if (display == null || !"MANURE".equals(display.optString("awardType"))) {
+                    continue;
+                }
+                String state = t.optString("taskStatus");
+                if (state.isEmpty()) {
+                    JSONObject ext = t.optJSONObject("extend");
+                    if (ext != null) {
+                        state = ext.optString("taskStatus");
+                    }
+                }
+                if (!"FINISHED".equals(state)) {
+                    continue;
+                }
+                String taskId = t.optString("taskId");
+                if (taskId.isEmpty()) {
+                    taskId = t.optString("groupId");
+                }
+                if (taskId.isEmpty()) {
+                    taskId = t.optString("taskType");
+                }
+                if (taskId.isEmpty()) {
+                    continue;
+                }
+                String plantType = t.optString("taskPlantType");
+                if (plantType.isEmpty()) {
+                    plantType = "ANTIEP";
+                }
+                AntOrchardRpcCall.triggerTbTask(taskId, plantType);
+                claimed++;
+                String title = t.optString("taskTitle", t.optString("title", taskId));
+                Log.farm("农场广告施肥🎁[任务肥料：" + title + "]");
+                TimeUtil.sleep(RandomUtil.nextInt(500, 1200));
+            }
+            if (claimed > 0) {
+                Log.record("农场广告权益📊[任务肥料]领取" + claimed + "个已完成任务");
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "任务肥料 err:", t);
+            Log.record("农场广告权益⚠️[任务肥料异常：" + t.getMessage() + "]");
+        }
+    }
+
+    private static boolean gatewayOk(JSONObject jo) {
+        return jo != null && (jo.optBoolean("success", false) || "0".equals(jo.optString("errCode")));
+    }
+
+    private static String gatewayBrief(JSONObject jo) {
+        if (jo == null) {
+            return "null";
+        }
+        String code = jo.optString("errCode", jo.optString("resultCode", ""));
+        String msg = jo.optString("errMsg", jo.optString("memo", ""));
+        return (code.isEmpty() ? "code=?" : "code=" + code) + (msg.isEmpty() ? "" : " " + msg);
+    }
+
+    private static int extractRewardGram(JSONObject jo) {
+        if (jo == null) {
+            return 0;
+        }
+        try {
+            JSONArray rewardInfo = jo.optJSONArray("rewardInfo");
+            if (rewardInfo == null) {
+                JSONObject data = jo.optJSONObject("data");
+                if (data != null) {
+                    rewardInfo = data.optJSONArray("rewardInfo");
+                }
+            }
+            if (rewardInfo != null && rewardInfo.length() > 0) {
+                JSONObject first = rewardInfo.optJSONObject(0);
+                if (first != null) {
+                    int v = pickIntByKey(first, "rewardPrice");
+                    if (v <= 0) {
+                        v = pickIntByKey(first, "rewardAmount");
+                    }
+                    if (v > 0) {
+                        return v;
+                    }
+                }
+            }
+            int v = pickIntByKey(jo, "rewardPrice");
+            if (v <= 0) {
+                v = pickIntByKey(jo, "rewardAmount");
+            }
+            return v;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private static int pickIntByKey(JSONObject jo, String key) {
+        if (jo == null) {
+            return 0;
+        }
+        try {
+            if (jo.has(key)) {
+                String raw = jo.optString(key, "");
+                int v = 0;
+                try {
+                    v = (int) Double.parseDouble(raw);
+                } catch (Throwable ignored) {
+                    v = 0;
+                }
+                if (v > 0) {
+                    return v;
+                }
+            }
+            java.util.Iterator<String> keys = jo.keys();
+            while (keys.hasNext()) {
+                Object val = jo.opt(keys.next());
+                if (val instanceof JSONObject) {
+                    int v = pickIntByKey((JSONObject) val, key);
+                    if (v > 0) {
+                        return v;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0;
+    }
+
+    private static String pickPlayBizId(JSONObject jo) {
+        String v = jo.optString("playBizId");
+        if (!v.isEmpty()) {
+            return v;
+        }
+        JSONObject info = jo.optJSONObject("interactionInfo");
+        if (info != null) {
+            v = info.optString("playBizId");
+        }
+        if (!v.isEmpty()) {
+            return v;
+        }
+        JSONObject data = jo.optJSONObject("resultData");
+        if (data != null) {
+            v = data.optString("playBizId");
+        }
+        return v == null ? "" : v;
     }
 
     // 内部枚举定义
