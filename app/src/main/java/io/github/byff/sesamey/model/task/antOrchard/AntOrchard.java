@@ -247,6 +247,10 @@ public class AntOrchard extends ModelTask {
                 AntOrchardGameStayTask.execute();
             }
 
+            // 农场广告权益任务（扩展广告/施肥礼包广告/任务肥料）
+            // 先领广告肥料再施肥：广告赚的肥料当轮就用掉，不用等下一轮
+            collectOrchardAdFertilizer();
+
             // 执行施肥逻辑（读 run() 开头快照的配置，避免中途别的账号加载配置把开关换掉）
             if (spreadCfgEnabled) {
                 orchardSpreadManure();
@@ -266,9 +270,6 @@ public class AntOrchard extends ModelTask {
             if (supportAgriDraw.getValue()) {
                 orchardSupportAgriDraw();
             }
-
-            // 农场广告权益任务（扩展广告/施肥礼包广告/任务肥料）
-            collectOrchardAdFertilizer();
 
             // 小队亲密度肥料礼包
             if (orchardTeamIntimacy.getValue()) {
