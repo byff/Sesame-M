@@ -64,7 +64,7 @@ jobs:
           echo "Using build-tools: $BT_DIR"
 
           # 还原密钥库
-          echo "${ANDROID_SIGNING_KEY}" | base64 -d > "$RUNNER_TEMP/sesame-m-release.jks"
+          echo "${ANDROID_SIGNING_KEY}" | base64 -d > "$RUNNER_TEMP/sesame-y-release.jks"
 
           mkdir -p "$RUNNER_TEMP/signed"
           # 签名 normal release 目录下的全部 ABI 拆分 APK
@@ -75,7 +75,7 @@ jobs:
 
             "$BT_DIR/zipalign" -f 4 "$APK_FILE" "$RUNNER_TEMP/aligned.apk"
             "$BT_DIR/apksigner" sign \
-              --ks "$RUNNER_TEMP/sesame-m-release.jks" \
+              --ks "$RUNNER_TEMP/sesame-y-release.jks" \
               --ks-key-alias "$ANDROID_KEY_ALIAS" \
               --ks-pass "pass:${ANDROID_KEYSTORE_PASSWORD}" \
               --key-pass "pass:${ANDROID_KEY_PASSWORD}" \

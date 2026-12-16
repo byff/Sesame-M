@@ -1,7 +1,7 @@
 name: Release to Xposed-Modules-Repo
 
 # 主仓库发布 Release 后(由 Android CI 完成构建、签名并上传 APK),
-# 将同一批 APK 同步发布到 Xposed 模块仓库 Xposed-Modules-Repo/io.github.aw1y2z.sesame,
+# 将同一批 APK 同步发布到 Xposed 模块仓库 Xposed-Modules-Repo/io.github.byff.sesamey,
 # 与官方 bot 同步互为补充:bot 有扫描延迟,本流程在 CI 完成后立即发布。
 # 若官方 bot 已先创建同名 Release,则改为向该 Release 追加(覆盖)资产。
 
@@ -18,8 +18,8 @@ jobs:
     permissions:
       contents: write
     env:
-      MAIN_REPO: aw1y2z/Sesame-M
-      XPOSED_REPO: Xposed-Modules-Repo/io.github.aw1y2z.sesame
+      MAIN_REPO: byff/Sesame-Y
+      XPOSED_REPO: Xposed-Modules-Repo/io.github.byff.sesamey
     steps:
       - name: Resolve latest release tag
         id: rel

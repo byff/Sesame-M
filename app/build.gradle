@@ -34,14 +34,16 @@ android {
     // 浅克隆里 rev-list --count 只数到浅层边界（通常就是 1），versionCode 会退化成 1。
     // 明确告警：两个 versionCode 相同的包无法覆盖安装，比静默降级更难排查。
     if (gitCommitCount <= 1 && "true".equalsIgnoreCase(gitOutput(['rev-parse', '--is-shallow-repository']))) {
-        logger.warn("Sesame-M: 仓库是浅克隆，versionCode 只能取到 ${gitCommitCount}；发版请用完整克隆")
+        logger.warn("芝麻粒-Y: 仓库是浅克隆，versionCode 只能取到 ${gitCommitCount}；发版请用完整克隆")
+    } else if (gitCommitCount <= 1) {
+        logger.warn("芝麻粒-Y: git 不可用或提交数异常，versionCode 退化为 ${gitCommitCount}")
     }
     def buildTime = new Date().format("yyyy-MM-dd HH:mm:ss", TimeZone.getTimeZone("Asia/Shanghai"))
 
     compileSdk 37
-    namespace 'io.github.aw1y2z.sesame'
+    namespace 'io.github.byff.sesamey'
     defaultConfig {
-        applicationId "io.github.aw1y2z.sesame"
+        applicationId "io.github.byff.sesamey"
         minSdk 26
         //noinspection ExpiredTargetSdkVersion
         targetSdk 34
@@ -57,7 +59,6 @@ android {
         compose = true
     }
     ext {
-        applicationName = "Sesame-M"
         applicationType = "Normal"
     }
     flavorDimensions.add("default")
@@ -104,7 +105,7 @@ androidComponents {
                     abiTag = "-" + f.getIdentifier()
                 }
             }
-            output.outputFileName.set("Sesame-M-Normal${abiTag}-${project.appVersion}.apk")
+            output.outputFileName.set("芝麻粒-Y-Normal${abiTag}-${project.appVersion}.apk")
         }
     }
 }
