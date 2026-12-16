@@ -57,7 +57,6 @@ public class AntOrchard extends ModelTask {
     private BooleanModelField AutoAntOrchardTaskList;
     private SelectModelField AntOrchardTaskList;
     private BooleanModelField orchardSpreadManure;
-    private BooleanModelField useBatchSpread;
     private SelectModelField orchardSpreadManureSceneList;
     private IntegerModelField orchardSpreadManureCount;
 
@@ -168,15 +167,12 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(AutoAntOrchardTaskList = new BooleanModelField("AutoAntOrchardTaskList", "农场任务 | 自动黑名单", true).setDependsOn("orchardListTask"));
         modelFields.addField(AntOrchardTaskList = new SelectModelField("AntOrchardTaskList", "农场任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntOrchardTaskList::getList).setDependsOn("AutoAntOrchardTaskList"));
         modelFields.addField(orchardSpreadManure = new BooleanModelField("orchardSpreadManure", "农场施肥 | 开启", false));
-        modelFields.addField(useBatchSpread = new BooleanModelField("useBatchSpread", "一键施肥5次(边界突破)", false)
-                .setDependsOn("orchardSpreadManure")
-                .setDescription("开启后全程一键5次：先单次补足到5的整数倍，之后批量推进，总次数精确等于每日次数；每日次数设为200时额外命中199+5漏洞突破到204（肥料不足5倍时退回单次）"));
         modelFields.addField(orchardSpreadManureSceneList = new SelectModelField("orchardSpreadManureSceneList", "农场施肥 | 场景列表", new LinkedHashSet<>(), AlipayPlantScene::getList)
                 .setDependsOn("orchardSpreadManure")
                 .setDescription("只对勾选且服务端已下发的场景施肥"));
         modelFields.addField(orchardSpreadManureCount = new IntegerModelField("orchardSpreadManureCount", "农场施肥 | 每日次数", 3, 1, 219)
                 .setDependsOn("orchardSpreadManure")
-                .setDescription("按轮计：开一键施肥5次时精确施肥到该值，设为200则突破到204；未开启时全程单次施肥到该值"));
+                .setDescription("按轮计：剩余次数为5的整数倍时自动一键5次批量推进，总次数精确等于该值；设为200时命中199+5漏洞突破到204；设为219时先到199再用道具突破到219（道具失败降级204）"));
         modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "农场乐园 | 游戏宝箱", true));
         modelFields.addField(receiveOrchardGameStay = new BooleanModelField("receiveOrchardGameStay", "游戏时长任务 | 开启", false));
         //modelFields.addField(driveAnimalType = new ChoiceModelField("driveAnimalType", "驱赶小鸡 | 动作", DriveAnimalType.NONE, DriveAnimalType.nickNames));
@@ -1612,7 +1608,6 @@ public class AntOrchard extends ModelTask {
      */
     private static boolean spreadCfgEnabled;
     private static int spreadCfgCountLimit;
-    private static boolean spreadCfgUseBatch;
     private static int spreadCfgInterval = 500;
     private static final Set<String> spreadCfgSceneList = new LinkedHashSet<>();
 
@@ -1620,7 +1615,6 @@ public class AntOrchard extends ModelTask {
         spreadCfgEnabled = Boolean.TRUE.equals(orchardSpreadManure.getValue());
         Integer countLimit = orchardSpreadManureCount.getValue();
         spreadCfgCountLimit = countLimit == null ? 0 : countLimit;
-        spreadCfgUseBatch = Boolean.TRUE.equals(useBatchSpread.getValue());
         Integer interval = executeInterval.getValue();
         spreadCfgInterval = interval == null ? 500 : interval;
         Set<String> scenes = orchardSpreadManureSceneList.getValue();
@@ -1887,9 +1881,9 @@ public class AntOrchard extends ModelTask {
                         forceBatch = true;
                     }
 
-                    // 剩余次数为 5 的整数倍时才批量，余数先单次补足，总数精确且不会越过；
-                    // 204/219 降级强制批量；219 突破前不批量（单次顶到 199）；普通模式按开关
-                    boolean batch = (forceBatch || (spreadCfgUseBatch && !mode219))
+                    // 剩余次数为 5 的整数倍时自动批量，余数先单次补足，总数精确且不会越过；
+                    // 204/219 降级强制批量；219 突破前不批量（单次顶到 199）
+                    boolean batch = (forceBatch || !mode219)
                             && shouldBatchSpread(limit, usedTimes);
                     // 一键5次时服务端一次要消耗 5 倍肥料，余额判据必须按批量算，否则会发出注定失败的请求
                     int needCost = batch ? wateringCost * BATCH_SPREAD_SIZE : wateringCost;
@@ -1930,8 +1924,7 @@ public class AntOrchard extends ModelTask {
                     // 与主场景同一套对齐规则；余额宝同样适用 199+5 漏洞
                     // yeb 不做 219 突破：按漏洞上限 204 计（配 219 时 yeb 也只到 204）
                     int yebLimit = normalSpreadLimit();
-                    boolean batchY = spreadCfgUseBatch
-                            && shouldBatchSpread(yebLimit, currentProgress);
+                    boolean batchY = shouldBatchSpread(yebLimit, currentProgress);
                     // 只有批量需要 5 倍余额，才额外查一次主账号；单次直接用 main 场景已缓存的余额
                     if (batchY) {
                         JSONObject yebMain = new JSONObject(AntOrchardRpcCall.orchardSyncIndex());
