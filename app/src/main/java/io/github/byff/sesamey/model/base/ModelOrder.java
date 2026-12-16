@@ -20,6 +20,7 @@ import io.github.byff.sesamey.model.task.friend.FriendModel;
 import io.github.byff.sesamey.model.task.greenFinance.GreenFinance;
 import io.github.byff.sesamey.model.task.goldenbeans.goldenbeans;
 import io.github.byff.sesamey.model.task.protectEcology.ProtectEcology;
+import io.github.byff.sesamey.model.task.videoRewards.VideoRewards;
 import lombok.Getter;
 
 public class ModelOrder {
@@ -43,6 +44,7 @@ public class ModelOrder {
         clazzList.add(goldenbeans.class);
         clazzList.add(AnswerAI.class);
         clazzList.add(FriendModel.class);
+        clazzList.add(VideoRewards.class);
 
         ExtensionsHandle.handleAlphaRequest("ModelOrder", "addExtensionsClass", clazzList);
     }
