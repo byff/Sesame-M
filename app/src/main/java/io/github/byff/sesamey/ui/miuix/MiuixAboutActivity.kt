@@ -99,6 +99,11 @@ fun AboutScreen(activity: MiuixAboutActivity) {
                     onClick = { openWebUrl(activity, "https://github.com/byff/Sesame-Y") }
                 )
                 ArrowPreference(
+                    title = "上游项目致谢",
+                    summary = "基于 Sesame-M 二次开发",
+                    onClick = { openWebUrl(activity, "https://github.com/aw1y2z/Sesame-M") }
+                )
+                ArrowPreference(
                     title = "用户协议",
                     // 同意时间只落在本机，这里回读展示，顺带说明「同意的是哪一版」
                     summary = "条款版本 ${Agreement.VERSION} · " +
