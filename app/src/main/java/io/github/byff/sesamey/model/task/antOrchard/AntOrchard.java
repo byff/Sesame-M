@@ -77,6 +77,21 @@ public class AntOrchard extends ModelTask {
     private BooleanModelField supportAgriDraw;
     private static int fertilizerProgress = 0;
 
+    /** 今日「道具突破 219」是否已尝试过（每次运行只试一次）。 */
+    private static boolean breakthrough219TriedToday = false;
+    /** 本轮「道具突破 219」是否已尝试过。 */
+    private static boolean breakthrough219TriedThisRun = false;
+
+    static int getFertilizerProgress() {
+        return fertilizerProgress;
+    }
+
+    static void setFertilizerProgress(int value) {
+        if (value > fertilizerProgress) {
+            fertilizerProgress = value;
+        }
+    }
+
     /**
      * 助农活动期标识：换活动只改这里（当前昭通苹果）。
      * <p>查询活动与领取阶段奖励都用它，两个接口的 periodId 必须与活动一致，否则领不到奖。
@@ -132,7 +147,7 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(orchardSpreadManureSceneList = new SelectModelField("orchardSpreadManureSceneList", "农场施肥 | 场景列表", new LinkedHashSet<>(), AlipayPlantScene::getList)
                 .setDependsOn("orchardSpreadManure")
                 .setDescription("只对勾选且服务端已下发的场景施肥"));
-        modelFields.addField(orchardSpreadManureCount = new IntegerModelField("orchardSpreadManureCount", "农场施肥 | 每日次数", 3, 1, 200)
+        modelFields.addField(orchardSpreadManureCount = new IntegerModelField("orchardSpreadManureCount", "农场施肥 | 每日次数", 3, 1, 219)
                 .setDependsOn("orchardSpreadManure")
                 .setDescription("按轮计：开一键施肥5次时精确施肥到该值，设为200则突破到204；未开启时全程单次施肥到该值"));
         modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "农场乐园 | 游戏宝箱", true));
@@ -1360,6 +1375,7 @@ public class AntOrchard extends ModelTask {
             spreadShortageLoggedThisRun = false;
             spreadHappyPoint = -1;
             spreadWateringCost = -1;
+            breakthrough219TriedThisRun = false;
             // 轮次上限兜底：每轮最多施肥一次，按「上限/批量步长 + 余量」估算并留足两场景的量
             final int MAX_SPREAD_ROUND = (MAIN_SPREAD_DAILY_LIMIT / BATCH_SPREAD_SIZE + 10) * 8;
             int round = 0;
@@ -1404,6 +1420,19 @@ public class AntOrchard extends ModelTask {
             }
             if (round >= MAX_SPREAD_ROUND) {
                 Log.record("农场施肥⏭️已达单轮循环上限[" + MAX_SPREAD_ROUND + "]，本轮停止");
+            }
+
+            // 219 模式：次数用尽且未尝试过突破时，用道具把当日上限从 200 顶到 219
+            if (isBreakthrough219Mode() && !breakthrough219TriedThisRun
+                    && fertilizerProgress >= 200
+                    && !Status.hasFlagToday("spreadManureLimit:" + PlantScene.main.name())) {
+                breakthrough219TriedThisRun = true;
+                int done = OrchardBreakthrough.breakthrough219();
+                if (done > 0) {
+                    // 突破成功，重读配置快照并本轮不再批量
+                    snapshotSpreadConfig();
+                    spreadUseBatchThisTime = false;
+                }
             }
         } catch (Throwable t) {
             Log.err(TAG, "orchardSpreadManure err:", t);
@@ -1590,8 +1619,32 @@ public class AntOrchard extends ModelTask {
      * 未开启则全程单次推进。
      */
     private int targetSpreadTimes() {
-        int times = Math.max(spreadCfgCountLimit, 0);
-        return Math.min(times, MAIN_SPREAD_BURST_LIMIT);
+        int times = spreadCfgCountLimit;
+        if (times == 219) {
+            // 219 模式：先顶到 199（单次），突破后再批量收尾到 219
+            if (fertilizerProgress >= 219) {
+                return 219;
+            }
+            if (fertilizerProgress >= 200) {
+                return 204;
+            }
+            return 199;
+        }
+        return Math.min(Math.max(times, 0), MAIN_SPREAD_BURST_LIMIT);
+    }
+
+    /** 非 219 场景（余额宝 yeb）的单次施肥上限：配 219/204 都按漏洞上限 204。 */
+    private int normalSpreadLimit() {
+        int times = spreadCfgCountLimit;
+        if (times == 219 || times == 204) {
+            return MAIN_SPREAD_BURST_LIMIT;
+        }
+        return Math.min(Math.max(times, 0), MAIN_SPREAD_BURST_LIMIT);
+    }
+
+    /** 本次是否走「道具突破 219」：配置上限为 219 时启用。 */
+    private boolean isBreakthrough219Mode() {
+        return spreadCfgCountLimit == 219;
     }
 
     /**
@@ -1653,9 +1706,21 @@ public class AntOrchard extends ModelTask {
                     // 主场景的已施肥次数同样要写进统计字段，否则日志「当前[xx次]」一直是旧值
                     spreadUsedTimes = usedTimes;
 
+                    // 219 模式：这次要突破上限，199 之后不再做「对齐批量」，直接单次顶到 199
+                    boolean mode219 = isBreakthrough219Mode();
+                    if (mode219 && usedTimes >= 200) {
+                        if (!spreadLimitLoggedThisRun) {
+                            spreadLimitLoggedThisRun = true;
+                            Log.record("农场施肥⏭️已达次数上限[" + usedTimes + "/219]，等待道具突破");
+                        }
+                        return false;
+                    }
+                    // 204 模式：199 之后不再做「对齐批量」，直接单次顶到 199
+                    boolean mode204 = spreadCfgCountLimit == 204;
+
                     // 剩余次数为 5 的整数倍时才批量，余数先单次补足，总数精确且不会越过；
                     // 配到 200 时对齐目标取漏洞上限 204，计数序列 4,9,…,199,204 恰在 199 处 +5 突破
-                    boolean batch = spreadCfgUseBatch
+                    boolean batch = !mode219 && !mode204 && spreadCfgUseBatch
                             && shouldBatchSpread(limit, usedTimes);
                     // 一键5次时服务端一次要消耗 5 倍肥料，余额判据必须按批量算，否则会发出注定失败的请求
                     int needCost = batch ? wateringCost * BATCH_SPREAD_SIZE : wateringCost;
@@ -1694,8 +1759,10 @@ public class AntOrchard extends ModelTask {
                     spreadUsedTimes = currentProgress;
 
                     // 与主场景同一套对齐规则；余额宝同样适用 199+5 漏洞
+                    // yeb 不做 219 突破：按漏洞上限 204 计（配 219 时 yeb 也只到 204）
+                    int yebLimit = normalSpreadLimit();
                     boolean batchY = spreadCfgUseBatch
-                            && shouldBatchSpread(limit, currentProgress);
+                            && shouldBatchSpread(yebLimit, currentProgress);
                     // 只有批量需要 5 倍余额，才额外查一次主账号；单次直接用 main 场景已缓存的余额
                     if (batchY) {
                         JSONObject yebMain = new JSONObject(AntOrchardRpcCall.orchardSyncIndex());
@@ -1721,7 +1788,7 @@ public class AntOrchard extends ModelTask {
                         }
                     }
                     // 修正原 `limit < dailyLimit`：允许推进到漏洞上限 204（dailyLimit 名义 200），避免 yeb 完全不施肥
-                    if (currentProgress >= limit) {
+                    if (currentProgress >= yebLimit) {
                         return false;
                     }
                     spreadUseBatchThisTime = batchY;

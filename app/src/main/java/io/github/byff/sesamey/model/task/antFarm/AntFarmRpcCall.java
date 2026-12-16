@@ -127,6 +127,38 @@ public class AntFarmRpcCall {
         return ApplicationHook.requestString("com.alipay.antfarm.donation", args1);
     }
 
+    /**
+     * 自营项目（SOLDBY）捐蛋：必须带 batchId/projectId/targetId，否则服务端返回
+     * 「捐赠的是自营项目但是没有指定标的物」。
+     */
+    public static String donation(String activityId, int donationAmount, String batchId,
+                                  String projectId, String targetId) throws JSONException {
+        JSONObject args = new JSONObject();
+        args.put("activityId", activityId);
+        args.put("batchId", batchId);
+        args.put("bizCode", "undefined");
+        args.put("businessCoinType", "BENE_SCORE");
+        args.put("cele", 1);
+        args.put("donationAmount", donationAmount);
+        args.put("projectId", projectId);
+        args.put("requestType", "NORMAL");
+        args.put("sceneCode", "ANTFARM");
+        args.put("source", "ANTFARM");
+        args.put("subBizCode", "undefined");
+        args.put("targetId", targetId);
+        args.put("userToken", "");
+        args.put("version", VERSION);
+        return ApplicationHook.requestString("com.alipay.antfarm.donation",
+                new JSONArray().put(args).toString());
+    }
+
+    /** 自营项目可捐标的物（batchId/targetId）。 */
+    public static String getSoldByProjectInfo(String projectId) {
+        String args = "[{\"projectId\":\"" + projectId + "\",\"requestType\":\"NORMAL\","
+                + "\"sceneCode\":\"ANTFARM\",\"source\":\"ANTFARM\",\"version\":\"" + VERSION + "\"}]";
+        return ApplicationHook.requestString("com.alipay.antfarm.getSoldByProjectInfo", args);
+    }
+
     public static String listFarmTask() {
         String args1 = "[{\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"version\":\"" + VERSION + "\"}]";
         return ApplicationHook.requestString("com.alipay.antfarm.listFarmTask", args1);
