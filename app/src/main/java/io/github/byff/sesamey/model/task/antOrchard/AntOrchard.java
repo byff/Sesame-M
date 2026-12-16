@@ -1877,21 +1877,19 @@ public class AntOrchard extends ModelTask {
                     // 主场景的已施肥次数同样要写进统计字段，否则日志「当前[xx次]」一直是旧值
                     spreadUsedTimes = usedTimes;
 
-                    // 219 模式：这次要突破上限，199 之后不再做「对齐批量」，直接单次顶到 199
+                    // 219 模式：未突破前（usedTimes < 200）单次顶到 199，不批量；突破后允许批量收尾到 219
                     boolean mode219 = isBreakthrough219Mode();
-                    if (mode219 && usedTimes >= 200) {
-                        if (!spreadLimitLoggedThisRun) {
-                            spreadLimitLoggedThisRun = true;
-                            Log.record("农场施肥⏭️已达次数上限[" + usedTimes + "/219]，等待道具突破");
-                        }
-                        return false;
-                    }
-                    // 204 模式：199 之后不再做「对齐批量」，直接单次顶到 199
+                    // 204 模式：强制批量以命中 199+5 漏洞突破到 204
                     boolean mode204 = spreadCfgCountLimit == 204;
+                    boolean forceBatch = mode204;
+                    // 219 模式突破后（usedTimes >= 200）强制批量收尾到 219
+                    if (mode219 && usedTimes >= 200) {
+                        forceBatch = true;
+                    }
 
                     // 剩余次数为 5 的整数倍时才批量，余数先单次补足，总数精确且不会越过；
-                    // 配到 200 时对齐目标取漏洞上限 204，计数序列 4,9,…,199,204 恰在 199 处 +5 突破
-                    boolean batch = !mode219 && !mode204 && spreadCfgUseBatch
+                    // 204/219 降级强制批量；219 突破前不批量（单次顶到 199）；普通模式按开关
+                    boolean batch = (forceBatch || (spreadCfgUseBatch && !mode219))
                             && shouldBatchSpread(limit, usedTimes);
                     // 一键5次时服务端一次要消耗 5 倍肥料，余额判据必须按批量算，否则会发出注定失败的请求
                     int needCost = batch ? wateringCost * BATCH_SPREAD_SIZE : wateringCost;
