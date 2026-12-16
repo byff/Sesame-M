@@ -11,8 +11,8 @@ import java.util.Map;
 
 /**
  * 施肥进度（跨进程共享文件，UI 只读当天）。
- * <p>每个场景存三个值：stageText（阶段文案）、totalValue（当前进度）、startValue（今日起始进度）。
- * 今日增长 = (totalValue - startValue) / startValue * 100。
+ * <p>每个场景存：stageText（阶段文案）、totalValue（当前进度）、startValue（当前轮起始进度）、
+ * growthAccumulated（今日因升级累计的 +100% 次数）。今日增长 = 升级次数×100% + 当前等级进度。
  */
 public final class SpreadProgressState {
 
@@ -147,13 +147,17 @@ public final class SpreadProgressState {
                     : (existing != null ? existing.optInt("happyPoint", -1) : -1));
             if (existing != null) {
                 data.put("startValue", existing.optInt("startValue", totalValue));
-                // 果树升级/换种后服务端 totalValue 会重置回低值：若继续用旧 startValue 算今日增长会得负数。
-                // 进度回落到低于今日起始值时，以当前值为新基准（新一轮增长从 0% 重新计）。
+                double accumulated = existing.optDouble("growthAccumulated", 0.0);
                 if (totalValue < data.optInt("startValue", totalValue)) {
+                    // 果树升级/换种：服务端 totalValue 重置回低值。每发生一次升级记 +100%，
+                    // 基准重置为当前值；今日增长 = 升级次数×100% + 当前等级进度（见 UI growthText）。
+                    accumulated += 100.0;
                     data.put("startValue", totalValue);
                 }
+                data.put("growthAccumulated", accumulated);
             } else {
                 data.put("startValue", totalValue);
+                data.put("growthAccumulated", 0.0);
             }
         } catch (Throwable t) {
             Log.err(TAG, "put err:", t);
