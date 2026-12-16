@@ -147,6 +147,11 @@ public final class SpreadProgressState {
                     : (existing != null ? existing.optInt("happyPoint", -1) : -1));
             if (existing != null) {
                 data.put("startValue", existing.optInt("startValue", totalValue));
+                // 果树升级/换种后服务端 totalValue 会重置回低值：若继续用旧 startValue 算今日增长会得负数。
+                // 进度回落到低于今日起始值时，以当前值为新基准（新一轮增长从 0% 重新计）。
+                if (totalValue < data.optInt("startValue", totalValue)) {
+                    data.put("startValue", totalValue);
+                }
             } else {
                 data.put("startValue", totalValue);
             }

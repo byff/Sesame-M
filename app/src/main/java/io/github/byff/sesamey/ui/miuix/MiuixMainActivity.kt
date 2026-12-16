@@ -787,11 +787,12 @@ private fun levelProgressText(json: org.json.JSONObject): String {
     return if (pct >= 0) String.format("%.2f%%", pct) else "—"
 }
 
-/** 今日增长进度 = (当前进度 - 今日起始进度) / 今日起始进度，保留 2 位小数 */
+/** 今日增长进度 = (当前进度 - 今日起始进度) / 今日起始进度，保留 2 位小数；进度被升级/换种重置时不为负 */
 private fun growthText(json: org.json.JSONObject): String {
     val total = json.optInt("totalValue", 0)
     val start = json.optInt("startValue", total)
-    return if (start > 0) String.format("%.2f%%", (total - start) * 100.0 / start) else "0%"
+    val growth = if (start > 0) (total - start) * 100.0 / start else 0.0
+    return if (growth < 0) "0.00%" else String.format("%.2f%%", growth)
 }
 
 /** 单个账号（或合计）的统计表：行=项目、列=今日/本月/今年 */
