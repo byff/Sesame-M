@@ -3065,7 +3065,12 @@ public class AntOrchard extends ModelTask {
                 }
                 JSONObject c = new JSONObject(created);
                 if (!gatewayOk(c)) {
-                    Log.record("农场广告权益⏸️[扩展广告]第" + (i + 1) + "轮申请失败：" + gatewayBrief(c));
+                    String errCode = c.optString("errCode", c.optString("resultCode", ""));
+                    if ("1009".equals(errCode) || "400000040".equals(errCode)) {
+                        Log.record("农场广告权益⛔[扩展广告]服务端风控/不支持(code=" + errCode + ")，立即停止");
+                    } else {
+                        Log.record("农场广告权益⏸️[扩展广告]第" + (i + 1) + "轮申请失败：" + gatewayBrief(c));
+                    }
                     break;
                 }
                 JSONObject limit = c.optJSONObject("frequencyLimitInfo");
@@ -3086,7 +3091,12 @@ public class AntOrchard extends ModelTask {
                 }
                 JSONObject s = new JSONObject(settled);
                 if (!gatewayOk(s)) {
-                    Log.record("农场广告权益⏸️[扩展广告]第" + (i + 1) + "轮结算失败：" + gatewayBrief(s));
+                    String errCode = s.optString("errCode", s.optString("resultCode", ""));
+                    if ("1009".equals(errCode) || "400000040".equals(errCode)) {
+                        Log.record("农场广告权益⛔[扩展广告]服务端风控/不支持(code=" + errCode + ")，立即停止");
+                    } else {
+                        Log.record("农场广告权益⏸️[扩展广告]第" + (i + 1) + "轮结算失败：" + gatewayBrief(s));
+                    }
                     break;
                 }
                 int gram = extractRewardGram(s);
@@ -3156,6 +3166,8 @@ public class AntOrchard extends ModelTask {
                     if ("602".equals(errCode)) {
                         Status.flagToday("orchard::sflbqfdc_done");
                         Log.record("农场广告权益✅[施肥礼包广告]已达今日上限(602)，明天再来");
+                    } else if ("1009".equals(errCode) || "400000040".equals(errCode)) {
+                        Log.record("农场广告权益⛔[施肥礼包广告]服务端风控/不支持(code=" + errCode + ")，立即停止");
                     } else {
                         Log.record("农场广告权益⏸️[施肥礼包广告]第" + (i + 1) + "轮结算失败：" + gatewayBrief(s));
                     }

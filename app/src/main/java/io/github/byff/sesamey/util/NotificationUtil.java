@@ -347,14 +347,15 @@ public class NotificationUtil {
             }
             // start() 早期系统服务未就绪时 mNotifyManager 为 null，stop() 也会置空：
             // 这里尝试重新获取，仍拿不到就安静跳过，避免每秒刷一次 NPE
-            if (mNotifyManager == null && context != null) {
-                mNotifyManager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            NotificationManager nm = mNotifyManager;
+            if (nm == null && context != null) {
+                nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             }
-            if (mNotifyManager == null) {
+            if (nm == null) {
                 return;
             }
             applyText();
-            mNotifyManager.notify(NOTIFICATION_ID, builder.build());
+            nm.notify(NOTIFICATION_ID, builder.build());
         } catch (Exception e) {
             Log.printStackTrace(e);
         }
