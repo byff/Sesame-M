@@ -3101,7 +3101,7 @@ public class AntOrchard extends ModelTask {
                     Log.record("农场广告权益⏸️[扩展广告]第" + (i + 1) + "轮未返回播放业务号，结束");
                     break;
                 }
-                TimeUtil.sleep(RandomUtil.nextInt(5000, 7000));
+                TimeUtil.sleep(RandomUtil.nextInt(2600, 4000));
                 String settled = AntOrchardRpcCall.settleAdSlot(bizId);
                 if (settled == null || settled.isEmpty()) {
                     Log.record("农场广告权益⏸️[扩展广告]第" + (i + 1) + "轮结算无返回，结束");
@@ -3125,6 +3125,7 @@ public class AntOrchard extends ModelTask {
                 } else {
                     Log.farm("农场广告施肥🎁[扩展广告第" + done + "次完成]");
                 }
+                TimeUtil.sleep(RandomUtil.nextInt(1800, 2800));
             }
             if (done > 0) {
                 Log.record("农场广告权益📊[扩展广告]完成" + done + "次，累计+" + totalGram + "g");
@@ -3171,7 +3172,7 @@ public class AntOrchard extends ModelTask {
                     Log.record("农场广告权益⏸️[施肥礼包广告]第" + (i + 1) + "轮返回缺播放号或奖励信息，结束");
                     break;
                 }
-                TimeUtil.sleep(RandomUtil.nextInt(5000, 7000));
+                TimeUtil.sleep(RandomUtil.nextInt(2600, 4000));
                 String settled = AntOrchardRpcCall.settleAdSlotWithEvent(bizId, "", spaceCode, event);
                 if (settled == null || settled.isEmpty()) {
                     Log.record("农场广告权益⏸️[施肥礼包广告]第" + (i + 1) + "轮结算无返回，结束");
@@ -3204,6 +3205,7 @@ public class AntOrchard extends ModelTask {
                 } else {
                     Log.farm("农场广告施肥🎁[施肥礼包广告第" + done + "次完成]");
                 }
+                TimeUtil.sleep(RandomUtil.nextInt(1800, 2800));
             }
             if (done > 0) {
                 Log.record("农场广告权益📊[施肥礼包广告]完成" + done + "次，累计+" + totalGram + "g");
