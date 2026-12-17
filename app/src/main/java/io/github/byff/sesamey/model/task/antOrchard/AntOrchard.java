@@ -86,8 +86,10 @@ public class AntOrchard extends ModelTask {
     private BooleanModelField orchardSubplotsTask;
     private static int fertilizerProgress = 0;
 
-    /** 今日「道具突破 219」是否已尝试过（每次运行只试一次）。 */
-    private static boolean breakthrough219TriedToday = false;
+    /** 今日「道具突破 219」是否已完成（持久化，每天只试一次） */
+    private static final String FLAG_BREAKTHROUGH_219_DONE = "orchardBreakthrough219";
+    /** 今日「道具突破 219」是否已失败（失败当天降级 204） */
+    private static final String FLAG_219_FAILED_TODAY = "orchardBreakthrough219Failed";
     /** 本轮「道具突破 219」是否已尝试过。 */
     private static boolean breakthrough219TriedThisRun = false;
 
@@ -1575,39 +1577,10 @@ public class AntOrchard extends ModelTask {
                 Log.record("农场施肥⏭️已达单轮循环上限[" + MAX_SPREAD_ROUND + "]，本轮停止");
             }
 
-            // 219 模式：次数用尽且未尝试过突破时，用道具把当日上限从 200 顶到 219
-            if (isBreakthrough219Mode() && !breakthrough219TriedThisRun
-                    && fertilizerProgress >= 200
-                    && !Status.hasFlagToday("spreadManureLimit:" + PlantScene.main.name())) {
-                breakthrough219TriedThisRun = true;
-                int done = OrchardBreakthrough.breakthrough219();
-                if (done > 0) {
-                    // 突破成功，重读配置快照并本轮不再批量
-                    snapshotSpreadConfig();
-                    spreadUseBatchThisTime = false;
-                } else {
-                    // 突破失败：降级为 204 模式，用一键5次批量收尾到 204
-                    Log.record("农场施肥⚠️[219突破失败，降级为204模式，用一键5次批量收尾]");
-                    spreadUseBatchThisTime = true;
-                    // 再施一轮批量，凑到 204
-                    for (int i = 0; i < 5; i++) {
-                        if (!canSpreadManure(PlantScene.main)) {
-                            break;
-                        }
-                        if (doSpreadManure(PlantScene.main)) {
-                            Log.farm("农场施肥🎯[降级204批量施肥][" + (i + 1) + "/5]");
-                        } else {
-                            break;
-                        }
-                        TimeUtil.sleep(RandomUtil.nextInt(300, 800));
-                    }
-                }
-            }
-
-            // 互通美食：219 模式剩最后 1 次施肥额度时进庄园完成联动美食任务
+            // 互通美食：219 模式道具突破后次数落在 [200,219) 时，用最后 1 次施肥完成联动美食任务
             if (orchardFarmLink.getValue() && isBreakthrough219Mode()
-                    && fertilizerProgress >= 200 && fertilizerProgress < 219) {
-                FarmOrchardLink.executeIfNeeded(isBreakthrough219Mode(), fertilizerProgress,
+                    && spreadUsedTimes >= 200 && spreadUsedTimes < 219) {
+                FarmOrchardLink.executeIfNeeded(isBreakthrough219Mode(), spreadUsedTimes,
                         spreadCfgCountLimit, userId);
             }
         } catch (Throwable t) {
@@ -1799,11 +1772,11 @@ public class AntOrchard extends ModelTask {
     private int targetSpreadTimes() {
         int times = spreadCfgCountLimit;
         if (times == 219) {
-            // 219 模式：先顶到 199（单次），突破后再批量收尾到 219
-            if (fertilizerProgress >= 219) {
+            // 219 模式：今日已完成 → 219；今日已失败 → 降级 204；未突破 → 先单次顶到 199
+            if (Status.hasFlagToday(FLAG_BREAKTHROUGH_219_DONE)) {
                 return 219;
             }
-            if (fertilizerProgress >= 200) {
+            if (Status.hasFlagToday(FLAG_219_FAILED_TODAY)) {
                 return 204;
             }
             return 199;
@@ -1902,14 +1875,40 @@ public class AntOrchard extends ModelTask {
                     boolean mode219 = isBreakthrough219Mode();
                     // 204 模式：强制批量以命中 199+5 漏洞突破到 204
                     boolean mode204 = spreadCfgCountLimit == 204;
-                    boolean forceBatch = mode204;
-                    // 219 模式突破后（usedTimes >= 200）强制批量收尾到 219
-                    if (mode219 && usedTimes >= 200) {
-                        forceBatch = true;
+                    boolean done219 = Status.hasFlagToday(FLAG_BREAKTHROUGH_219_DONE);
+                    boolean failed219 = Status.hasFlagToday(FLAG_219_FAILED_TODAY);
+
+                    // 219 模式今日已完成：收工，避免重复兑换
+                    if (mode219 && done219) {
+                        if (!spreadLimitLoggedThisRun) {
+                            spreadLimitLoggedThisRun = true;
+                            Log.record("农场施肥⏭️已达次数上限[219/219]");
+                        }
+                        return false;
                     }
 
-                    // 剩余次数为 5 的整数倍时批量（开关开启或 204/219 突破强制），余数先单次补足，
-                    // 总数精确且不会越过；204/219 降级强制批量；219 突破前不批量（单次顶到 199）
+                    // 219 模式：道具唯一可用时机是剩余恰好 1 次（已施 199）时，
+                    // 用「快速施肥20次」道具把当日上限从 200 顶到 219
+                    if (mode219 && !failed219 && leftTimes == 1 && !breakthrough219TriedThisRun) {
+                        breakthrough219TriedThisRun = true;
+                        int itemCount = OrchardBreakthrough.breakthrough219();
+                        if (itemCount > 0) {
+                            Status.flagToday(FLAG_BREAKTHROUGH_219_DONE);
+                            // 本地计数同步为道具后的服务端次数（道具按 20 封顶），互通美食窗口判断用
+                            spreadUsedTimes = Math.min(usedTimes, MAIN_SPREAD_DAILY_LIMIT - 1)
+                                    + Math.min(itemCount, 20);
+                            Log.farm("芭芭农场🎯突破[道具+" + itemCount + "次][今日到顶219]");
+                            return false;
+                        }
+                        Status.flagToday(FLAG_219_FAILED_TODAY);
+                        failed219 = true;
+                        Log.farm("芭芭农场🎯突破[道具未消耗][219未成][改走204]");
+                    }
+
+                    // 204 模式强制批量命中 199+5 漏洞；219 降级（道具失败）也强制批量收尾到 204；
+                    // 219 突破前不批量（单次顶到 199）；其余按开关对齐目标，
+                    // 剩余次数为 5 的整数倍时批量，余数先单次补足，总数精确且不会越过
+                    boolean forceBatch = mode204 || (mode219 && failed219);
                     boolean batch = (forceBatch || (!mode219 && spreadCfgUseBatch))
                             && shouldBatchSpread(limit, usedTimes);
                     // 一键5次时服务端一次要消耗 5 倍肥料，余额判据必须按批量算，否则会发出注定失败的请求
