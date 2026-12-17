@@ -22,6 +22,13 @@ public class NewRpcBridge implements RpcBridge {
 
     private static final String TAG = NewRpcBridge.class.getSimpleName();
 
+    /** 日志里只保留前后各 200 字符，避免整包 JSON 响应把日志撑爆 */
+    private static String brief(String s, int max) {
+        if (s == null) return "null";
+        if (s.length() <= max * 2) return s;
+        return s.substring(0, max) + "...(len=" + s.length() + ")..." + s.substring(s.length() - max);
+    }
+
     private ClassLoader loader;
 
     private Object newRpcInstance;
@@ -175,7 +182,8 @@ public class NewRpcBridge implements RpcBridge {
                                             if (!(Boolean) XHelpers.callMethod(obj, "containsKey", "success")
                                                     && !(Boolean) XHelpers.callMethod(obj, "containsKey", "isSuccess")) {
                                                 rpcEntity.setError();
-                                                Log.error("new rpc response | id: " + rpcEntity.hashCode() + " | method: " + rpcEntity.getRequestMethod() + " args: " + rpcEntity.getRequestData() + " | data: " + rpcEntity.getResponseString());
+                                                Log.error("new rpc response | id: " + rpcEntity.hashCode() + " | method: " + rpcEntity.getRequestMethod()
+                                                        + " args: " + brief(rpcEntity.getRequestData(), 200) + " | data: " + brief(rpcEntity.getResponseString(), 200));
                                             }
                                         } catch (Exception e) {
                                             rpcEntity.setError();
@@ -278,7 +286,8 @@ public class NewRpcBridge implements RpcBridge {
                                                     if (!(Boolean) XHelpers.callMethod(obj, "containsKey", "success")
                                                             && !(Boolean) XHelpers.callMethod(obj, "containsKey", "isSuccess")) {
                                                         rpcEntity.setError();
-                                                        Log.error("new rpc response | id: " + rpcEntity.hashCode() + " | method: " + rpcEntity.getRequestMethod() + " args: " + rpcEntity.getRequestData() + " | data: " + rpcEntity.getResponseString());
+                                                        Log.error("new rpc response | id: " + rpcEntity.hashCode() + " | method: " + rpcEntity.getRequestMethod()
+                                                                + " args: " + brief(rpcEntity.getRequestData(), 200) + " | data: " + brief(rpcEntity.getResponseString(), 200));
                                                     }
                                                     Thread thread = rpcEntity.getRequestThread();
                                                     if (thread != null) {
