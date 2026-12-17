@@ -29,6 +29,14 @@ public class NewRpcBridge implements RpcBridge {
         return s.substring(0, max) + "...(len=" + s.length() + ")..." + s.substring(s.length() - max);
     }
 
+    /**
+     * 广告通道（adexchange）应答不回 success/isSuccess 键是正常流量（填充/未填充都如此），
+     * 不能按 RPC 错误逐条打 ERROR——一次广告循环十几条请求会把错误日志刷爆。
+     */
+    private static boolean isAdFacade(String method) {
+        return method != null && method.startsWith("com.alipay.adexchange.");
+    }
+
     private ClassLoader loader;
 
     private Object newRpcInstance;
@@ -182,8 +190,10 @@ public class NewRpcBridge implements RpcBridge {
                                             if (!(Boolean) XHelpers.callMethod(obj, "containsKey", "success")
                                                     && !(Boolean) XHelpers.callMethod(obj, "containsKey", "isSuccess")) {
                                                 rpcEntity.setError();
-                                                Log.error("new rpc response | id: " + rpcEntity.hashCode() + " | method: " + rpcEntity.getRequestMethod()
-                                                        + " args: " + brief(rpcEntity.getRequestData(), 200) + " | data: " + brief(rpcEntity.getResponseString(), 200));
+                                                if (!isAdFacade(rpcEntity.getRequestMethod())) {
+                                                    Log.error("new rpc response | id: " + rpcEntity.hashCode() + " | method: " + rpcEntity.getRequestMethod()
+                                                            + " args: " + brief(rpcEntity.getRequestData(), 200) + " | data: " + brief(rpcEntity.getResponseString(), 200));
+                                                }
                                             }
                                         } catch (Exception e) {
                                             rpcEntity.setError();
@@ -286,8 +296,10 @@ public class NewRpcBridge implements RpcBridge {
                                                     if (!(Boolean) XHelpers.callMethod(obj, "containsKey", "success")
                                                             && !(Boolean) XHelpers.callMethod(obj, "containsKey", "isSuccess")) {
                                                         rpcEntity.setError();
-                                                        Log.error("new rpc response | id: " + rpcEntity.hashCode() + " | method: " + rpcEntity.getRequestMethod()
-                                                                + " args: " + brief(rpcEntity.getRequestData(), 200) + " | data: " + brief(rpcEntity.getResponseString(), 200));
+                                                        if (!isAdFacade(rpcEntity.getRequestMethod())) {
+                                                            Log.error("new rpc response | id: " + rpcEntity.hashCode() + " | method: " + rpcEntity.getRequestMethod()
+                                                                    + " args: " + brief(rpcEntity.getRequestData(), 200) + " | data: " + brief(rpcEntity.getResponseString(), 200));
+                                                        }
                                                     }
                                                     Thread thread = rpcEntity.getRequestThread();
                                                     if (thread != null) {

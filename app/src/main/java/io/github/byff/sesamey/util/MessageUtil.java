@@ -104,6 +104,13 @@ public class MessageUtil {
      * <p>原始响应属异常，统一进异常日志（不进运行日志），运行日志只留过程类。
      * <p>注意：这里不拦截、不退避、不跳过——请求该发照发，只是少写几行日志。
      */
+    /** 日志里只保留 JSON 前后各 200 字符，避免整包失败应答把错误日志撑爆 */
+    private static String briefJson(String s) {
+        if (s == null) return "null";
+        if (s.length() <= 400) return s;
+        return s.substring(0, 200) + "...(len=" + s.length() + ")..." + s.substring(s.length() - 200);
+    }
+
     public static void printErrorMessage(String tag, JSONObject jo, String errorMessageField) {
         try {
             String memo = jo.getString(errorMessageField);
@@ -112,7 +119,7 @@ public class MessageUtil {
                 return;
             }
             if (isUnsupportedRpc(jo)) {
-                Log.error(tag + ", " + jo.toString());
+                Log.error(tag + ", " + briefJson(jo.toString()));
                 return;
             }
             if (isServerBusy(jo)) {
@@ -120,11 +127,11 @@ public class MessageUtil {
                     return;
                 }
                 // 102 高频错误：只打一行 JSON（去掉文案行，避免每次都刷两条）
-                Log.error(tag + ", " + jo.toString());
+                Log.error(tag + ", " + briefJson(jo.toString()));
                 return;
             }
             recordFailure(tag, memo);
-            Log.error(memo + ", " + jo.toString());
+            Log.error(memo + ", " + briefJson(jo.toString()));
         } catch (Throwable t) {
             Log.err(TAG, "printErrorMessage err:", t);
         }
