@@ -1869,6 +1869,9 @@ public class AntOrchard extends ModelTask {
                     spreadWateringCost = wateringCost;
                     int leftTimes = accountInfo.getInt("wateringLeftTimes");
                     int usedTimes = MAIN_SPREAD_DAILY_LIMIT - leftTimes;
+                    // 服务端权威校准：当日施肥次数 + 当日获取肥料（余额+今日消耗-起始余额），
+                    // 覆盖本地逐次累加的漂移（数据来自本次 orchardSyncIndex 回包，零额外请求）
+                    FarmFertilizerStats.syncSpreadFromServer(happyPoint, wateringCost, usedTimes);
                     // 主场景的已施肥次数同样要写进统计字段，否则日志「当前[xx次]」一直是旧值
                     spreadUsedTimes = usedTimes;
 

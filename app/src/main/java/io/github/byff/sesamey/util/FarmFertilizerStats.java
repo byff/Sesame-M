@@ -9,6 +9,7 @@ import java.util.Date;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 农场肥料收益汇总：按账号累计「当天 0 点之后」获得的肥料（克），每次农场模块结束时输出一行当日累计。
@@ -31,6 +32,13 @@ public final class FarmFertilizerStats {
 
     /** 账号简称 → [累计克数, 获得次数]（当天 0 点起） */
     private static final Map<String, int[]> DAY_GAINS = new LinkedHashMap<>();
+
+    /** 每个账号当日施肥次数的权威值（服务端 wateringLeftTimes 换算），覆盖本地逐次累加 */
+    private static final Map<String, Integer> SPREAD_USED = new ConcurrentHashMap<>();
+    /** 每个账号当日记账起始时的肥料余额（服务端 happyPoint） */
+    private static final Map<String, Integer> DAY_START_HAPPY = new ConcurrentHashMap<>();
+    /** 每个账号施肥统计所属日期，跨天时重置上述两个基准 */
+    private static final Map<String, String> SPREAD_STAT_DATE = new ConcurrentHashMap<>();
 
     /** DAY_GAINS 所属日期（yyyy-MM-dd）；与今天不一致说明已跨天，桶要整体清零 */
     private static String dayKey;
@@ -142,6 +150,51 @@ public final class FarmFertilizerStats {
         }
         gain[0] += grams;
         gain[1]++;
+        save();
+    }
+
+    /**
+     * 用服务端权威数据校准「当日获取肥料」与「当日施肥次数」。
+     * <p>数据来自 orchardSyncIndex 的 farmMainAccountInfo：
+     * 施肥次数 = 200 - wateringLeftTimes；当日获取 = 当前余额 happyPoint
+     * + 今日施肥消耗（次数×单次消耗 wateringCost）- 当日记账起始余额。
+     * <p>本地逐次累加会因漏记一条而永久偏小（森林模块同思路用服务端明细覆盖），
+     * 这里每轮用服务端值直接覆盖。跨天时以当时余额为基准重新记账。
+     */
+    public static synchronized void syncSpreadFromServer(int happyPoint, int wateringCost, int usedTimes) {
+        if (happyPoint < 0 || usedTimes < 0) {
+            return;
+        }
+        String uid = accountKey();
+        String date = today();
+        String prevDate = SPREAD_STAT_DATE.get(uid);
+        if (!date.equals(prevDate)) {
+            SPREAD_STAT_DATE.put(uid, date);
+            DAY_START_HAPPY.put(uid, happyPoint);
+            SPREAD_USED.put(uid, usedTimes);
+            ensureLoaded();
+            rollOverIfNewDay();
+            return;
+        }
+        ensureLoaded();
+        rollOverIfNewDay();
+        int startHappy = DAY_START_HAPPY.containsKey(uid) ? DAY_START_HAPPY.get(uid) : happyPoint;
+        int gained = happyPoint + usedTimes * wateringCost - startHappy;
+        if (gained < 0) {
+            gained = 0;
+        }
+        int[] gain = DAY_GAINS.get(uid);
+        int prevGained = gain == null ? -1 : gain[0];
+        if (gain == null) {
+            gain = new int[2];
+            DAY_GAINS.put(uid, gain);
+        }
+        gain[0] = gained;
+        int prevSpread = SPREAD_USED.containsKey(uid) ? SPREAD_USED.get(uid) : -1;
+        SPREAD_USED.put(uid, usedTimes);
+        if (prevSpread != usedTimes || prevGained != gained) {
+            Log.record("农场肥料📊服务端校准[今日获取:" + gained + "g(本地" + prevGained + "g) | 今日施肥:" + usedTimes + "次(本地" + prevSpread + "次)]");
+        }
         save();
     }
 
