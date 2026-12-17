@@ -57,6 +57,7 @@ public class AntOrchard extends ModelTask {
     private BooleanModelField AutoAntOrchardTaskList;
     private SelectModelField AntOrchardTaskList;
     private BooleanModelField orchardSpreadManure;
+    private BooleanModelField useBatchSpread;
     private SelectModelField orchardSpreadManureSceneList;
     private IntegerModelField orchardSpreadManureCount;
 
@@ -75,6 +76,8 @@ public class AntOrchard extends ModelTask {
     private SelectModelField OrchardChouChouLeTaskList;
     private BooleanModelField supportAgriDraw;
     private BooleanModelField orchardAdRightsTask;
+    private BooleanModelField orchardAutoHarvest;
+    private BooleanModelField orchardAutoPlant;
     private BooleanModelField orchardAutoChangeSeed;
     private BooleanModelField orchardTeamIntimacy;
     private BooleanModelField orchardFarmLink;
@@ -167,6 +170,9 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(AutoAntOrchardTaskList = new BooleanModelField("AutoAntOrchardTaskList", "农场任务 | 自动黑名单", true).setDependsOn("orchardListTask"));
         modelFields.addField(AntOrchardTaskList = new SelectModelField("AntOrchardTaskList", "农场任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntOrchardTaskList::getList).setDependsOn("AutoAntOrchardTaskList"));
         modelFields.addField(orchardSpreadManure = new BooleanModelField("orchardSpreadManure", "农场施肥 | 开启", false));
+        modelFields.addField(useBatchSpread = new BooleanModelField("useBatchSpread", "一键施肥5次(边界突破)", false)
+                .setDependsOn("orchardSpreadManure")
+                .setDescription("开启后剩余次数为5的整数倍时一键5次批量推进；每日次数填204或219时自动启用批量完成突破（肥料不足5倍时退回单次）"));
         modelFields.addField(orchardSpreadManureSceneList = new SelectModelField("orchardSpreadManureSceneList", "农场施肥 | 场景列表", new LinkedHashSet<>(), AlipayPlantScene::getList)
                 .setDependsOn("orchardSpreadManure")
                 .setDescription("只对勾选且服务端已下发的场景施肥"));
@@ -189,6 +195,11 @@ public class AntOrchard extends ModelTask {
                 .setDescription("自动领取助农成就奖励（各阶段肥料）并刮刮乐，与「抽抽乐(阿肥寻宝记)」是两个不同活动"));
         modelFields.addField(orchardAdRightsTask = new BooleanModelField("orchardAdRightsTask", "农场广告权益任务(扩展广告/施肥礼包广告/任务肥料)", false)
                 .setDescription("通过观看广告领取肥料：扩展推荐位广告、施肥礼包广告、任务肥料"));
+        modelFields.addField(orchardAutoHarvest = new BooleanModelField("orchardAutoHarvest", "自动收果树 | 开启", false)
+                .setDescription("果树种成可兑换时静默拉取种成记录执行收获，失败兜底打开兑换页"));
+        modelFields.addField(orchardAutoPlant = new BooleanModelField("orchardAutoPlant", "自动种果树 | 开启", false)
+                .setDependsOn("orchardAutoHarvest")
+                .setDescription("收获后读取种子列表，默认种第一个有库存的种子"));
         modelFields.addField(orchardAutoChangeSeed = new BooleanModelField("orchardAutoChangeSeed", "队长换种/队员让路", false)
                 .setDependsOn("orchardSpreadManure")
                 .setDescription("仅队长生效：当前是20-30元档作物、等级≥12且当前等级进度≥30%时自动换成10-20元档价值最高的种子；队员在同一条件下会停止施肥让路，等队长换种"));
@@ -254,6 +265,11 @@ public class AntOrchard extends ModelTask {
             // 执行施肥逻辑（读 run() 开头快照的配置，避免中途别的账号加载配置把开关换掉）
             if (spreadCfgEnabled) {
                 orchardSpreadManure();
+            }
+
+            // 自动收果树/种果树：收完种下新树，下一轮施肥才有树可施
+            if (Boolean.TRUE.equals(orchardAutoHarvest.getValue())) {
+                AntOrchardAutoHarvest.harvest(Boolean.TRUE.equals(orchardAutoPlant.getValue()));
             }
 
             // 好友助力
@@ -1608,12 +1624,14 @@ public class AntOrchard extends ModelTask {
      * 读到的是账号3 的值——施肥被静默跳过且无日志。run() 开头快照一次，施肥段只读快照。
      */
     private static boolean spreadCfgEnabled;
+    private static boolean spreadCfgUseBatch;
     private static int spreadCfgCountLimit;
     private static int spreadCfgInterval = 500;
     private static final Set<String> spreadCfgSceneList = new LinkedHashSet<>();
 
     private void snapshotSpreadConfig() {
         spreadCfgEnabled = Boolean.TRUE.equals(orchardSpreadManure.getValue());
+        spreadCfgUseBatch = Boolean.TRUE.equals(useBatchSpread.getValue());
         Integer countLimit = orchardSpreadManureCount.getValue();
         spreadCfgCountLimit = countLimit == null ? 0 : countLimit;
         Integer interval = executeInterval.getValue();
@@ -1885,9 +1903,9 @@ public class AntOrchard extends ModelTask {
                         forceBatch = true;
                     }
 
-                    // 剩余次数为 5 的整数倍时自动批量，余数先单次补足，总数精确且不会越过；
-                    // 204/219 降级强制批量；219 突破前不批量（单次顶到 199）
-                    boolean batch = (forceBatch || !mode219)
+                    // 剩余次数为 5 的整数倍时批量（开关开启或 204/219 突破强制），余数先单次补足，
+                    // 总数精确且不会越过；204/219 降级强制批量；219 突破前不批量（单次顶到 199）
+                    boolean batch = (forceBatch || (!mode219 && spreadCfgUseBatch))
                             && shouldBatchSpread(limit, usedTimes);
                     // 一键5次时服务端一次要消耗 5 倍肥料，余额判据必须按批量算，否则会发出注定失败的请求
                     int needCost = batch ? wateringCost * BATCH_SPREAD_SIZE : wateringCost;
@@ -1928,7 +1946,7 @@ public class AntOrchard extends ModelTask {
                     // 与主场景同一套对齐规则；余额宝同样适用 199+5 漏洞
                     // yeb 不做 219 突破：按漏洞上限 204 计（配 219 时 yeb 也只到 204）
                     int yebLimit = normalSpreadLimit();
-                    boolean batchY = shouldBatchSpread(yebLimit, currentProgress);
+                    boolean batchY = spreadCfgUseBatch && shouldBatchSpread(yebLimit, currentProgress);
                     // 只有批量需要 5 倍余额，才额外查一次主账号；单次直接用 main 场景已缓存的余额
                     if (batchY) {
                         JSONObject yebMain = new JSONObject(AntOrchardRpcCall.orchardSyncIndex());
