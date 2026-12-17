@@ -206,7 +206,7 @@ public class AntOrchard extends ModelTask {
                 .setDescription("仅队长生效：当前是20-30元档作物、等级≥12且当前等级进度≥30%时自动换成10-20元档价值最高的种子；队员在同一条件下会停止施肥让路，等队长换种"));
         modelFields.addField(orchardTeamIntimacy = new BooleanModelField("orchardTeamIntimacy", "小队亲密度肥料礼包", false));
         modelFields.addField(orchardRabbitGain = new BooleanModelField("orchardRabbitGain", "兔子肥料 | 满50g收取", false)
-                .setDescription("兔子每秒产0.5g、满50g封顶；满了自动收取，每天最多收一次"));
+                .setDescription("兔子每秒产0.5g、满50g封顶；满了自动收取，每天最多收8次（成功才计数）"));
         modelFields.addField(orchardFarmLink = new BooleanModelField("orchardFarmLink", "庄园互通美食", false)
                 .setDependsOn("orchardSpreadManure")
                 .setDescription("219模式剩最后1次施肥时进庄园完成联动美食任务并领奖励"));
