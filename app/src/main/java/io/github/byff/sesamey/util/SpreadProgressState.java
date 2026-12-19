@@ -11,8 +11,10 @@ import java.util.Map;
 
 /**
  * 施肥进度（跨进程共享文件，UI 只读当天）。
- * <p>每个场景存：stageText（阶段文案）、totalValue（当前进度）、startValue（当前轮起始进度）、
- * growthAccumulated（今日因升级累计的 +100% 次数）。今日增长 = 升级次数×100% + 当前等级进度。
+ * <p>每个场景存：stageText（阶段文案）、totalValue（当前进度）、level（等级）、
+ * currentLevelProgressPercentage（当前等级进度百分比）、seedCode（作物身份）。
+ * <p>今日增长 = 累计增量：同等级推进记「新进度−旧进度」；升级记「旧等级剩余+新等级已走」
+ * （如等级7的87% → 等级8的23% = 46%）；换种回炉不计入。
  */
 public final class SpreadProgressState {
 
@@ -122,12 +124,18 @@ public final class SpreadProgressState {
      * 记录某账号某场景的进度。
      * <p>存：stageText（阶段文案）、totalValue（当前进度）、level（当前等级 stageLevel）、
      * currentLevelProgressPercentage（当前等级进度百分比）、currentProgress（当前等级内进度值）、
-     * happyPoint（肥料余额）。
-     * 首次记录时 startValue = totalValue（今日起始），用于算今日增长。
+     * happyPoint（肥料余额）、seedCode（作物身份，检测换种）。
+     * <p>今日增长累计口径：
+     * <ul>
+     *   <li>同等级推进：增量 = 新进度 − 旧进度</li>
+     *   <li>升级（level+1）：增量 = 旧等级剩余 + 新等级已走，
+     *       如等级7的87% → 等级8的23% = (100−87) + 23 = 46%</li>
+     *   <li>换种（seedCode 变化）：果树回炉重长，旧进度作废，不计入今日增长</li>
+     * </ul>
      */
     public static synchronized void put(String uid, String scene, String stageText, int totalValue,
                                         int level, double currentLevelProgressPercentage, int currentProgress,
-                                        int happyPoint) {
+                                        int happyPoint, String seedCode) {
         if (uid == null || scene == null) {
             return;
         }
@@ -145,16 +153,39 @@ public final class SpreadProgressState {
             data.put("currentProgress", currentProgress);
             data.put("happyPoint", happyPoint >= 0 ? happyPoint
                     : (existing != null ? existing.optInt("happyPoint", -1) : -1));
+            data.put("seedCode", seedCode == null ? "" : seedCode);
             if (existing != null) {
-                data.put("startValue", existing.optInt("startValue", totalValue));
+                int oldLevel = existing.optInt("level", -1);
+                double oldProgress = normalizePercent(
+                        existing.optDouble("currentLevelProgressPercentage", -1));
+                double newProgress = normalizePercent(currentLevelProgressPercentage);
                 double accumulated = existing.optDouble("growthAccumulated", 0.0);
-                if (totalValue < data.optInt("startValue", totalValue)) {
-                    // 果树升级/换种：服务端 totalValue 重置回低值。每发生一次升级记 +100%，
-                    // 基准重置为当前值；今日增长 = 升级次数×100% + 当前等级进度（见 UI growthText）。
-                    accumulated += 100.0;
+                String oldSeed = existing.optString("seedCode", "");
+                boolean seedChanged = !oldSeed.isEmpty()
+                        && !oldSeed.equals(seedCode == null ? "" : seedCode);
+                if (seedChanged) {
+                    // 换种：果树回炉重长，旧进度作废，不计入今日增长
                     data.put("startValue", totalValue);
+                    data.put("growthAccumulated", accumulated);
+                } else if ((level > oldLevel && oldLevel >= 0) || level < oldLevel) {
+                    // 升级（或等级异常下降）：增量 = 旧等级剩余 + 新等级已走
+                    accumulated += (100.0 - oldProgress) + newProgress;
+                    data.put("growthAccumulated", accumulated);
+                    data.put("startValue", totalValue);
+                } else {
+                    // 同等级推进
+                    if (newProgress - oldProgress > 0.01) {
+                        accumulated += newProgress - oldProgress;
+                        data.put("growthAccumulated", accumulated);
+                    }
+                    data.put("startValue", existing.optInt("startValue", totalValue));
+                    // level 字段缺失（oldLevel<0 且未升级）时，totalValue 回落兜底记一次升级
+                    if (oldLevel < 0 && totalValue < existing.optInt("startValue", totalValue)) {
+                        accumulated += 100.0;
+                        data.put("growthAccumulated", accumulated);
+                        data.put("startValue", totalValue);
+                    }
                 }
-                data.put("growthAccumulated", accumulated);
             } else {
                 data.put("startValue", totalValue);
                 data.put("growthAccumulated", 0.0);
@@ -165,6 +196,20 @@ public final class SpreadProgressState {
         }
         scenes.put(scene, data);
         save();
+    }
+
+    /** 百分比归一：兼容服务端 0-1 小数与 0-100 两种口径，负值与超界钳制。 */
+    private static double normalizePercent(double p) {
+        if (p < 0) {
+            return 0.0;
+        }
+        if (p <= 1.0) {
+            return p * 100.0;
+        }
+        if (p > 100.0) {
+            return 100.0;
+        }
+        return p;
     }
 
     /** 今日进度原始表：uid → (场景 → {stageText, totalValue, startValue})，供 UI 侧做账号名映射与进度计算。 */

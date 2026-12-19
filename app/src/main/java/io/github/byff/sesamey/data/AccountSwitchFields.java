@@ -8,6 +8,7 @@ import io.github.byff.sesamey.data.modelFieldExt.AccountSwitchBooleanModelField;
 import io.github.byff.sesamey.data.modelFieldExt.AccountSwitchFinalAccountModelField;
 import io.github.byff.sesamey.data.modelFieldExt.AccountSwitchIntervalModelField;
 import io.github.byff.sesamey.data.modelFieldExt.AccountSwitchListModelField;
+import io.github.byff.sesamey.data.modelFieldExt.AccountSwitchLockWindowModelField;
 import io.github.byff.sesamey.data.modelFieldExt.AccountSwitchTimesModelField;
 import io.github.byff.sesamey.data.modelFieldExt.FeatureFlagBooleanModelField;
 
@@ -59,6 +60,12 @@ public final class AccountSwitchFields {
                     .setDescription("到点后立即终止当前账号任务，20 秒后切到常态保持账号，并把这一轮的所有账号依次执行完；支持 HH、HHmm、HHmmss，逗号分隔");
 
     @Getter
+    private static final AccountSwitchLockWindowModelField accountSwitchLockWindow =
+            new AccountSwitchLockWindowModelField("accountSwitchLockWindow", "切号锁定时段(如2200-0600,留空=全天可切)", "")
+                    .setDescription("只在设定时段内才切换账号，其余时间稳定停留在当前账号；结束不早于开始视为跨零点；"
+                            + "轮次切号、定时切号与重启后的定时恢复都遵守该时段，时段外不会打断正在跑的任务");
+
+    @Getter
     private static final FeatureFlagBooleanModelField autoSlideCaptchaEnabled =
             new FeatureFlagBooleanModelField("autoSlideCaptchaEnabled", "自动处理滑动/拼图验证", true,
                     FeatureFlagBooleanModelField.Flag.AUTO_SLIDE_CAPTCHA)
@@ -85,6 +92,7 @@ public final class AccountSwitchFields {
         modelFields.addField(accountSwitchAccounts);
         modelFields.addField(accountSwitchFinalAccountUid);
         modelFields.addField(accountSwitchScheduleTimes);
+        modelFields.addField(accountSwitchLockWindow);
         modelFields.addField(autoSlideCaptchaEnabled);
         modelFields.addField(unlockAccountLimitEnabled);
         return modelFields;

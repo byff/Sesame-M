@@ -183,6 +183,19 @@ public final class AccountSwitchConfig {
         return mutateAndWrite(Field.SCHEDULE_TIMES, s -> s.setAccountSwitchScheduleTimes(normalized));
     }
 
+    /** 切号锁定时段（「HHMM-HHMM」，留空=全天可切；非法写法不落盘） */
+    public static String getAccountSwitchLockWindow() {
+        try {
+            return read().getAccountSwitchLockWindow();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    public static synchronized boolean setAccountSwitchLockWindow(String window) {
+        return mutateAndWrite(Field.LOCK_WINDOW, s -> s.setAccountSwitchLockWindow(window));
+    }
+
     /**
      * 持久化轮次状态：本轮跑完的时刻、轮次等待的到期时刻、本轮已访问过的账号。
      * <p>
@@ -353,6 +366,12 @@ public final class AccountSwitchConfig {
                 target.setAccountSwitchFinalAccountUid(source.getAccountSwitchFinalAccountUid());
             }
         },
+        LOCK_WINDOW {
+            @Override
+            void applyTo(Snapshot target, Snapshot source) {
+                target.setAccountSwitchLockWindow(source.getAccountSwitchLockWindow());
+            }
+        },
         SCHEDULE_TIMES {
             @Override
             void applyTo(Snapshot target, Snapshot source) {
@@ -517,6 +536,7 @@ public final class AccountSwitchConfig {
                     clampMinutes(json.optInt("accountSwitchRoundIntervalMinutes", 0)));
             snapshot.setAccountSwitchFinalAccountUid(
                     json.optString("accountSwitchFinalAccountUid", ""));
+            snapshot.setAccountSwitchLockWindow(json.optString("accountSwitchLockWindow", ""));
             List<String> scheduleTimes = new ArrayList<>();
             JSONArray scheduleArray = json.optJSONArray("accountSwitchScheduleTimes");
             if (scheduleArray != null) {
@@ -618,6 +638,7 @@ public final class AccountSwitchConfig {
                     clampMinutes(snapshot.getAccountSwitchRoundIntervalMinutes()));
             json.put("accountSwitchFinalAccountUid",
                     snapshot.getAccountSwitchFinalAccountUid());
+            json.put("accountSwitchLockWindow", snapshot.getAccountSwitchLockWindow());
             JSONArray scheduleArray = new JSONArray();
             for (String time : snapshot.getAccountSwitchScheduleTimes()) {
                 scheduleArray.put(time);
@@ -873,6 +894,8 @@ public final class AccountSwitchConfig {
         private int accountSwitchIntervalMinutes;
         private int accountSwitchRoundIntervalMinutes;
         private String accountSwitchFinalAccountUid = "";
+        /** 切号锁定时段（「HHMM-HHMM」，留空=全天可切） */
+        private String accountSwitchLockWindow = "";
         private List<String> accountSwitchScheduleTimes = new ArrayList<>();
         private List<Account> accountSwitchAccounts = new ArrayList<>();
         /** 自动处理滑动/拼图验证，默认开启 */
@@ -948,6 +971,15 @@ public final class AccountSwitchConfig {
         public void setAccountSwitchFinalAccountUid(String accountSwitchFinalAccountUid) {
             this.accountSwitchFinalAccountUid =
                     accountSwitchFinalAccountUid == null ? "" : accountSwitchFinalAccountUid;
+        }
+
+        public String getAccountSwitchLockWindow() {
+            return accountSwitchLockWindow;
+        }
+
+        public void setAccountSwitchLockWindow(String accountSwitchLockWindow) {
+            this.accountSwitchLockWindow =
+                    accountSwitchLockWindow == null ? "" : accountSwitchLockWindow;
         }
 
         public List<String> getAccountSwitchScheduleTimes() {

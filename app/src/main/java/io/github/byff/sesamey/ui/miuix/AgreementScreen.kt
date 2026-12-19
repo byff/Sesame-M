@@ -142,6 +142,8 @@ fun AgreementScreen(onAgree: () -> Unit, onExit: () -> Unit) {
 
     // 授权发生在系统设置里，需随窗口焦点重查，否则回到本页仍显示未授权
     var hasStorage by remember { mutableStateOf(PermissionUtil.checkFilePermissions(context)) }
+    // 首次进入且未授权：主动弹一次引导，授予后不再弹（remember 只在首次组合求值）
+    var showPermissionDialog by remember { mutableStateOf(!hasStorage) }
 
     DisposableEffect(view) {
         val listener = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
@@ -221,6 +223,20 @@ fun AgreementScreen(onAgree: () -> Unit, onExit: () -> Unit) {
                     }
                 }
             )
+
+            // 首次进入且未授权：弹窗引导去系统设置授予「所有文件访问权限」
+            if (showPermissionDialog) {
+                ConfirmDialog(
+                    title = "需要「所有文件访问权限」",
+                    text = "模块需要读写配置与统计文件，请到系统设置授予芝麻粒「所有文件访问权限」后返回本页。",
+                    onConfirm = {
+                        showPermissionDialog = false
+                        ToastUtil.show(context, "请在系统设置授予「所有文件访问权限」后返回")
+                        (context as? AppCompatActivity)?.let { PermissionUtil.checkOrRequestFilePermissions(it) }
+                    },
+                    onDismiss = { showPermissionDialog = false }
+                )
+            }
         }
     }
 }

@@ -132,6 +132,63 @@ public final class AccountSwitchController {
     private static volatile Host host;
     private static volatile boolean paused;
     private static volatile boolean switching;
+
+    /** 时段拦截日志只记一次，避免每秒重复刷屏 */
+    private static boolean switchWindowBlockedLogged = false;
+
+    /**
+     * 当前时刻是否在「切号锁定时段」内。
+     * <p>时段格式「HHMM-HHMM」如 2200-0600；结束不早于开始视为跨零点（结束落在次日）。
+     * 留空或非法写法表示全天都能切。
+     */
+    private static boolean isInSwitchWindow(long now) {
+        String window = AccountSwitchConfig.getAccountSwitchLockWindow();
+        if (window == null || window.trim().isEmpty()) {
+            return true;
+        }
+        String[] parts = window.trim().split("-");
+        if (parts.length != 2) {
+            return true;
+        }
+        Integer start = parseClockMinutes(parts[0].trim());
+        Integer end = parseClockMinutes(parts[1].trim());
+        if (start == null || end == null || start == end) {
+            // 非法或起止相同：按全天可切处理
+            return true;
+        }
+        long dayStart = now - (now % 86400000L);
+        long startMs = dayStart + start * 60000L;
+        long endMs;
+        if (end > start) {
+            endMs = startMs + (end - start) * 60000L;
+        } else {
+            // 跨零点：结束在次日
+            endMs = startMs + (24 * 60 - start + end) * 60000L;
+        }
+        return now >= startMs && now < endMs;
+    }
+
+    /** 「HHMM」→ 当日分钟数；非法返回 null */
+    private static Integer parseClockMinutes(String time) {
+        if (time == null || time.length() != 4) {
+            return null;
+        }
+        for (int i = 0; i < 4; i++) {
+            if (!Character.isDigit(time.charAt(i))) {
+                return null;
+            }
+        }
+        try {
+            int hour = Integer.parseInt(time.substring(0, 2));
+            int minute = Integer.parseInt(time.substring(2, 4));
+            if (hour > 23 || minute > 59) {
+                return null;
+            }
+            return hour * 60 + minute;
+        } catch (Exception e) {
+            return null;
+        }
+    }
     private static volatile boolean awaitingResume;
     private static volatile long resumeAt;
     /** 轮次等待结束后要切入的账号；为空表示等待结束直接恢复当前账号 */
@@ -515,6 +572,16 @@ public final class AccountSwitchController {
                 clearPersistedScheduledSwitch();
                 Log.record("自动切号🔄️ 上次定时切号已过期，丢弃");
             } else {
+                /*
+                 * 切号锁定时段外：重启恢复也不执行定时切号，
+                 * 直接丢弃这次过期待切号（时段内不会补触发）。
+                 */
+                if (!isInSwitchWindow(now)) {
+                    clearPersistedScheduledSwitch();
+                    Log.record("多账号切换⏸️重启恢复的定时切号不在切号时段["
+                            + AccountSwitchConfig.getAccountSwitchLockWindow() + "]内，已跳过");
+                    return;
+                }
                 /*
                  * 抢占式语义：定时切号会打断当前轮次、从常态账号重新走一轮，
                  * 恢复时同样要把轮次状态清掉，再重新走一次 20 秒窗口
@@ -988,6 +1055,20 @@ public final class AccountSwitchController {
                     clearPersistedRoundState();
                     if (!StringUtil.isEmpty(pendingUid) && !pendingUid.equals(currentHost.currentUid())) {
                         /*
+                         * 切号锁定时段外：轮次等待到期也不切，稳定停留在当前账号，
+                         * 时段内 tick 会再次进入这里补切（resumeAt 已过，不会被反复推后）。
+                         */
+                        if (!isInSwitchWindow(System.currentTimeMillis())) {
+                            if (!switchWindowBlockedLogged) {
+                                switchWindowBlockedLogged = true;
+                                Log.record("多账号切换⏸️轮次切号等待结束，但当前不在切号时段["
+                                        + AccountSwitchConfig.getAccountSwitchLockWindow()
+                                        + "]内，停留在当前账号");
+                            }
+                            return;
+                        }
+                        switchWindowBlockedLogged = false;
+                        /*
                          * 锚点不在这里改：切换可能失败（账号无登录记录/被支付宝拒绝），
                          * 提前改了会让锚点指向一个没切过去的账号，
                          * 下一轮就会被误判成「已走完」，那个账号整轮被跳过。
@@ -1115,6 +1196,17 @@ public final class AccountSwitchController {
                 }
             }
             intervalWaitLogged = false;
+            // 切号锁定时段外：任务已跑完，稳定停留在当前账号，时段内再切（不打断任务）
+            if (!isInSwitchWindow(now)) {
+                if (!switchWindowBlockedLogged) {
+                    switchWindowBlockedLogged = true;
+                    Log.record("多账号切换⏸️当前不在切号时段["
+                            + AccountSwitchConfig.getAccountSwitchLockWindow()
+                            + "]停留在当前账号，时段内自动切号");
+                }
+                return;
+            }
+            switchWindowBlockedLogged = false;
             switching = true;
             try {
                 switchExecutor.execute(() -> doSwitch(config));
@@ -2170,6 +2262,12 @@ public final class AccountSwitchController {
                 continue;
             }
             if (firedSchedulePoints.add(todayStart + "|" + time)) {
+                // 切号锁定时段外：到点但不在时段内，跳过该时间点（不补到时段内再切）
+                if (!isInSwitchWindow(now)) {
+                    Log.record("多账号切换⏸️定时切号时间 " + time + " 不在切号时段["
+                            + AccountSwitchConfig.getAccountSwitchLockWindow() + "]内，跳过");
+                    return false;
+                }
                 return true;
             }
         }

@@ -1513,7 +1513,7 @@ public class AntOrchard extends ModelTask {
                 double levelProgress = seedStage.optDouble("currentLevelProgressPercentage", -1);
                 int currentProgress = seedStage.optInt("currentProgress", -1);
                 SpreadProgressState.put(userId, scene, stageText, fertilizerProgress, level, levelProgress, currentProgress,
-                        spreadHappyPoint >= 0 ? spreadHappyPoint : -1);
+                        spreadHappyPoint >= 0 ? spreadHappyPoint : -1, curSeedCode);
             }
         } catch (Throwable t) {
             Log.err(TAG, "handleTaoBaoData err:", t);
@@ -1720,7 +1720,7 @@ public class AntOrchard extends ModelTask {
                 // 余额按本次实际消耗扣减（currentCost 为服务端上报的本次扣除量，批量时已是 5 倍），
                 // 否则显示的始终是施肥前的旧余额，与实际对不上
                 SpreadProgressState.put(userId, sceneName, stageText, newProgress, level, levelProgress, currentProgress,
-                        spreadHappyPoint >= 0 ? Math.max(0, spreadHappyPoint - cost) : -1);
+                        spreadHappyPoint >= 0 ? Math.max(0, spreadHappyPoint - cost) : -1, curSeedCode);
             }
             return true;
         } catch (Throwable t) {
